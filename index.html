@@ -3145,6 +3145,7 @@
 
   // LP：VBA 直寫的 Date/Time 是 Excel 序號（Date=46352、Time=0.375），要轉成人看的格式
   function lpExcelDate(v) {
+    if (v === '' || v === null || v === undefined) return null;
     const n = Number(v);
     if (!isFinite(n) || n <= 0 || n > 60000) return null;
     const d = new Date(Math.round((n - 25569) * 86400000));
@@ -3153,6 +3154,7 @@
     return d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + wd;
   }
   function lpExcelTime(v) {
+    if (v === '' || v === null || v === undefined) return null;
     const n = Number(v);
     if (!isFinite(n) || n < 0 || n >= 1) return null;
     const mins = Math.round(n * 1440);
