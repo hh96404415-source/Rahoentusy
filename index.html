@@ -601,6 +601,7 @@
         <button class="icon-btn" style="min-width: 24px; height:24px;" onclick="forceRefreshData()"><i class="ph ph-arrows-clockwise" style="font-size:12px;"></i></button>
       </div>
     </div>
+    <div id="recUphToday" style="display:none; margin:0 0 4px; padding:3px 6px; background:rgba(56,189,248,.08); border:1px solid rgba(56,189,248,.22); border-radius:6px; font-size:10px; line-height:1.55; font-family:'Roboto Mono',monospace; color:var(--text-muted); white-space:normal; word-break:break-word;"></div>
     <div id="recFilterBar" style="display:none; margin:0 0 4px; padding:4px 5px; background:rgba(15,23,42,.6); border:1px solid var(--border-light); border-radius:6px; flex-wrap:wrap; gap:4px; align-items:center;"></div>
     <div class="compact-table-wrapper"><div id="recTableContainer"></div></div>
   </div>
@@ -784,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261130t5"
+    APP_VERSION: "20261130t6"
   };
 
   let cachedData = null;
@@ -2294,7 +2295,35 @@
 
     window.google.script.run.withSuccessHandler((uphRes) => {
         updateSharedPredValue(uphRes);
+        renderRecUphToday(uphRes);
     }).getUphData();
+  }
+
+  // REC 頁：把 UPH 當天最上面一行（最新日期）抄成一個小字 BOX
+  function renderRecUphToday(res) {
+    const el = document.getElementById('recUphToday');
+    if (!el) return;
+    const rows = (res && Array.isArray(res.data)) ? res.data : [];
+    if (!rows.length) { el.style.display = 'none'; return; }
+    const r = rows[0] || {};
+    const H = (res.headers && res.headers.length) ? res.headers : Object.keys(r);
+    const up = s => String(s == null ? '' : s).toUpperCase().trim();
+    const dateKey = H.find(h => up(h) === 'DATE') || 'Date';
+    const tdcKey = H.find(h => up(h) === 'TDC') || 'TDC';
+    const hourKeys = H.filter(h => /^\d{1,2}$/.test(String(h).trim()));
+    const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    const parts = [];
+    hourKeys.forEach(h => {
+      const v = parseFloat(r[h]);
+      if (v > 0) parts.push(String(h).padStart(2, '0') + ':' + Math.round(v).toLocaleString());
+    });
+    const tdc = parseFloat(r[tdcKey]) || 0;
+    if (!parts.length && !tdc) { el.style.display = 'none'; return; }
+    el.innerHTML = '<span style="color:var(--accent-cyan);font-weight:700;">今日UPH</span> '
+      + '<span style="color:#94a3b8;">' + esc(r[dateKey]) + '</span>'
+      + (parts.length ? ' · ' + parts.join(' ') : '')
+      + ' · <span style="color:#fde047;font-weight:700;">TDC ' + Math.round(tdc).toLocaleString() + '</span>';
+    el.style.display = 'block';
   }
 
   let globalRecListForQr = [];
