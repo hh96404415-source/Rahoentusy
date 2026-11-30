@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261130t8"
+    APP_VERSION: "20261130t9"
   };
 
   let cachedData = null;
@@ -1114,11 +1114,10 @@
   };
 
   // 底部導覽 Dock：常駐 4 個主分頁（順序即顯示順序），其餘進「更多」
-  const DOCK_ORDER = ['rec', 'lp', 'uph', 'map'];
+  const DOCK_ORDER = ['rec', 'lp', 'orderStatus', 'map'];
   const TAB_GROUPS = [
-    { name: '收貨', keys: ['rec', 'gao'] },
-    { name: '出貨', keys: ['orderStatus', 'lp'] },
-    { name: '庫存', keys: ['search', 'list', 'map', 'goh', 'st'] },
+    { name: '收貨', keys: ['gao'] },
+    { name: '庫存', keys: ['search', 'list', 'goh', 'st'] },
     { name: '工具', keys: ['uph', 'ar'] }
   ];
 
@@ -1151,14 +1150,18 @@
     const body = document.getElementById('moreSheetBody');
     body.innerHTML = '';
     const extras = perms.filter(k => DOCK_ORDER.indexOf(k) < 0 && TAB_INFO[k]);
-    TAB_GROUPS.forEach(g => {
-      const items = g.keys.filter(k => extras.indexOf(k) >= 0);
+    const covered = TAB_GROUPS.reduce((a, g) => a.concat(g.keys), []);
+    const renderGroup = (name, keys) => {
+      const items = keys.filter(k => extras.indexOf(k) >= 0);
       if (!items.length) return;
-      let html = `<div class="sheet-gtitle">${g.name}</div><div class="sheet-grid">`;
+      let html = `<div class="sheet-gtitle">${name}</div><div class="sheet-grid">`;
       items.forEach(k => { html += `<button class="sheet-tile" data-target="${k}"><i class="ph ${TAB_INFO[k].icon}"></i>${TAB_INFO[k].label}</button>`; });
       html += `</div>`;
       body.insertAdjacentHTML('beforeend', html);
-    });
+    };
+    TAB_GROUPS.forEach(g => renderGroup(g.name, g.keys));
+    // 保險：任何不在分組表內的權限分頁，一律歸入「其他」，避免消失
+    renderGroup('其他', extras.filter(k => covered.indexOf(k) < 0));
     body.querySelectorAll('.sheet-tile').forEach(t => {
       t.onclick = () => { switchTab(t.getAttribute('data-target')); closeMoreSheet(); };
     });
