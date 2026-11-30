@@ -602,7 +602,7 @@
       </div>
     </div>
     <div id="recUphToday" style="display:none; margin:0 0 4px; padding:3px 6px; background:rgba(56,189,248,.08); border:1px solid rgba(56,189,248,.22); border-radius:6px; font-size:11px; line-height:1.5; letter-spacing:.4px; font-family:'Roboto Mono',monospace; font-weight:700; color:#bae6fd; white-space:normal; word-break:break-word; tab-size:4;"></div>
-    <div id="recFilterBar" style="display:none; margin:0 0 4px; padding:4px 5px; background:rgba(15,23,42,.6); border:1px solid var(--border-light); border-radius:6px; flex-wrap:wrap; gap:4px; align-items:center;"></div>
+    <div id="recFilterBar" style="display:none; margin:0 0 4px; padding:3px 4px; background:rgba(15,23,42,.6); border:1px solid var(--border-light); border-radius:6px; flex-wrap:wrap; gap:3px; align-items:center;"></div>
     <div class="compact-table-wrapper"><div id="recTableContainer"></div></div>
   </div>
   
@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261130t7"
+    APP_VERSION: "20261130t8"
   };
 
   let cachedData = null;
@@ -2410,15 +2410,16 @@
     var keys = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
 
     var chip = function (label, count, active, onclick, extra) {
-      return '<button onclick="' + onclick + '" style="font-size:11px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:pointer; ' +
+      return '<button onclick="' + onclick + '" style="font-size:10px; font-weight:700; line-height:1; height:19px; box-sizing:border-box; ' +
+        'display:inline-flex; align-items:center; gap:3px; padding:0 6px; border-radius:9px; cursor:pointer; ' +
         'border:1px solid ' + (active ? 'var(--accent-cyan)' : 'var(--border-light)') + '; ' +
         'background:' + (active ? 'rgba(56,189,248,.16)' : 'rgba(148,163,184,.08)') + '; ' +
         'color:' + (active ? 'var(--accent-cyan)' : 'var(--text-muted)') + '; ' +
         'text-decoration:' + (active ? 'none' : 'line-through') + ';' + (extra || '') + '">' + label +
-        (count === undefined || count === null ? '' : ' <span style="opacity:.75;">' + count + '</span>') + '</button>';
+        (count === undefined || count === null ? '' : '<span style="opacity:.75; font-size:9px;">' + count + '</span>') + '</button>';
     };
 
-    var html = '<span style="font-size:10px;color:var(--text-muted);font-weight:700;margin-right:2px;">NOTE</span>';
+    var html = '<span style="font-size:9px;color:var(--text-muted);font-weight:700;margin-right:2px;">NOTE</span>';
     var allHidden = window.__recNoteHidden.size === 0;
     var doneKeys = Object.keys(counts).filter(function (k) {
       var u = k.toUpperCase();
