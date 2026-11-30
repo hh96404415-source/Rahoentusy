@@ -3121,9 +3121,24 @@
     if (!el) return;
     const ts = (typeof cachedData !== 'undefined' && cachedData && cachedData.timestamp) ? Number(cachedData.timestamp) : null;
     if (!ts || isNaN(ts)) {
-      el.textContent = '資料 --:--';
-      el.style.color = '#64748b'; el.style.background = 'rgba(100,116,139,.14)';
-      el.title = 'LP 由 Loading Plan 每 60 分鐘更新一次';
+      // 新架構沒有 timestamp 節點 → 退回讀 Excel 寫在 db 的 LoadingPlan 狀態（例：18:00 consolidated 26）
+      let st = '';
+      try {
+        const db = (typeof cachedData !== 'undefined' && cachedData) ? cachedData.db : null;
+        if (db && Array.isArray(db.data)) {
+          const it = db.data.find(r => String(r['TITLE'] || '').trim() === 'GetLoadingPlan');
+          if (it) st = String(it['DATA'] || '').trim();
+        }
+      } catch (e) { }
+      if (st) {
+        el.textContent = 'LP ' + st;
+        el.style.color = '#94a3b8'; el.style.background = 'rgba(148,163,184,.14)';
+        el.title = 'Excel 的 LoadingPlan 最後狀態（非精確時間）';
+      } else {
+        el.textContent = '資料 --:--';
+        el.style.color = '#64748b'; el.style.background = 'rgba(100,116,139,.14)';
+        el.title = 'LP 由 Loading Plan 每 60 分鐘更新一次';
+      }
       return;
     }
     const d = new Date(ts);
