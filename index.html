@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261130t10"
+    APP_VERSION: "20261130t11"
   };
 
   let cachedData = null;
@@ -3157,7 +3157,16 @@
   function renderLpDataAge() {
     const el = document.getElementById('lpDataAge');
     if (!el) return;
-    const ts = (typeof cachedData !== 'undefined' && cachedData && cachedData.timestamp) ? Number(cachedData.timestamp) : null;
+    // 新架構：VBA 每次推送 loadplan 會寫 _stamps/loadplan（"yyyy-mm-dd hh:mm:ss" 本機時間）→ 最準
+    let ts = null;
+    try {
+      const st = (typeof cachedData !== 'undefined' && cachedData && cachedData._stamps) ? cachedData._stamps.loadplan || cachedData._stamps.LP : null;
+      if (st) {
+        const m = String(st).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+        if (m) ts = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
+      }
+    } catch (e) { }
+    if (!ts) ts = (typeof cachedData !== 'undefined' && cachedData && cachedData.timestamp) ? Number(cachedData.timestamp) : null;
     if (!ts || isNaN(ts)) {
       // 新架構沒有 timestamp 節點 → 退回讀 Excel 寫在 db 的 LoadingPlan 狀態（例：18:00 consolidated 26）
       let st = '';
