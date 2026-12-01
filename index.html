@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261130t9"
+    APP_VERSION: "20261130t10"
   };
 
   let cachedData = null;
@@ -969,7 +969,7 @@
     getDbData() { this._handleResult(fetchCache().then(d => { let r = d.db || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
     getOrderStatusData() { this._handleResult(fetchCache().then(d => { let r = d.orderStatus || {}; return { headers: r.headers||[], totals: r.totals||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
     getMapData() { this._handleResult(fetchCache().then(d => { let r = d.map || {}; return { grid: (r.grid||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getLoadplanData() { this._handleResult(fetchCache().then(d => { const r = bbNodeShape(d && d.loadplan, BB_HDR_TOKENS.loadplan) || { headers: [], data: [] }; const rows = (r.data || []).filter(i => i !== null); return { headers: r.headers || [], data: rows, rowCount: rows.length }; })); }
+    getLoadplanData() { this._handleResult(fetchCache().then(d => { const r = bbLoadplanShape(d && d.loadplan) || { headers: [], data: [] }; const rows = (r.data || []).filter(i => i !== null); return { headers: r.headers || [], data: rows, rowCount: rows.length }; })); }
     getUphData() { this._handleResult(fetchCache().then(d => { let r = d.uph_full || d.uph || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
     getAllInventoryData() { this._handleResult(fetchCache().then(d => (d.inventory || []).filter(i=>i!==null))); }
 
@@ -1461,6 +1461,36 @@
     }
     if (!arr || !arr.length) return null;
     return { headers: Object.keys(arr[0] || {}), data: arr };
+  }
+
+  // LP 專用：Loading Plan 工作表由 VBA 直寫，有時只寫出 11 欄資料、沒有表頭列。
+  // 少了表頭 → 欄名變成第一筆資料（46357 / 0.375 / SS270239…），
+  // renderLoadplanData 的顏色、日期/時間格式化全部靠欄名判斷，整張表就會退成灰色。
+  // 因此偵測不到表頭時，用固定的 11 欄順序補回。
+  const LP_CANON_HEADERS = ["Date", "Time", "SO", "PCS", "CTNS", "CBM", "CAT", "DetailsIN", "CTNO", "CBMO", "DetailsOUT"];
+
+  function bbHasHeaderRow(node, tokens) {
+    if (!Array.isArray(node) || !node.length || !Array.isArray(node[0])) return false;
+    for (let i = 0; i < Math.min(node.length, 8); i++) {
+      const cells = (node[i] || []).map(x => String(x == null ? '' : x).trim().toUpperCase());
+      if (tokens.some(t => cells.indexOf(String(t).toUpperCase()) !== -1)) return true;
+    }
+    return false;
+  }
+
+  function bbLoadplanShape(node) {
+    if (Array.isArray(node) && node.length && Array.isArray(node[0]) && !bbHasHeaderRow(node, BB_HDR_TOKENS.loadplan)) {
+      const rows = node.filter(r => Array.isArray(r) && r.length === LP_CANON_HEADERS.length);
+      if (rows.length) {
+        const data = rows.map(r => {
+          const o = {};
+          LP_CANON_HEADERS.forEach((h, j) => { o[h] = r[j] === undefined ? '' : r[j]; });
+          return o;
+        });
+        return { headers: LP_CANON_HEADERS.slice(), data: data };
+      }
+    }
+    return bbNodeShape(node, BB_HDR_TOKENS.loadplan);
   }
 
   // 補貨資料：優先吃 VBA 直寫的原始 restock（未經 Google Sheets 加工），否則退回舊 alQty 節點
