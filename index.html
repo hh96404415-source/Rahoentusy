@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261203t1"
+    APP_VERSION: "20261203t2"
   };
 
   let cachedData = null;
@@ -907,7 +907,7 @@
 
     searchLocation(loc) {
       this._handleResult(fetchCache().then(data => {
-        const inventory = (data.inventory || []).filter(i => i !== null);
+        const inventory = bbInvRows(data.inventory);
         const targetLoc = String(loc).trim().toUpperCase();
         const resultData = inventory.filter(item => String(item.LOCATION_ID || "").toUpperCase() === targetLoc).sort((a, b) => String(a.TAG_ID || "").toUpperCase().localeCompare(String(b.TAG_ID || "").toUpperCase()));
         let sumQty = 0; let uniqueTags = new Set(); let uniquePallets = new Set();
@@ -922,7 +922,7 @@
 
     searchSupplierSku(sku) {
       this._handleResult(fetchCache().then(data => {
-        const inventory = (data.inventory || []).filter(i => i !== null);
+        const inventory = bbInvRows(data.inventory);
         const targetSku = String(sku).trim().toUpperCase();
         const resultData = inventory.filter(item => String(item.SUPPLIER_SKU_ID || "").toUpperCase() === targetSku);
         let sumQty = 0; let uniqueLocs = new Set(); let uniqueTags = new Set();
@@ -971,7 +971,7 @@
     getMapData() { this._handleResult(fetchCache().then(d => { let r = d.map || {}; return { grid: (r.grid||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
     getLoadplanData() { this._handleResult(fetchCache().then(d => { const r = bbNodeShape(d && d.loadplan, BB_HDR_TOKENS.loadplan) || { headers: [], data: [] }; const rows = (r.data || []).filter(i => i !== null); return { headers: r.headers || [], data: rows, rowCount: rows.length }; })); }
     getUphData() { this._handleResult(fetchCache().then(d => { let r = d.uph_full || d.uph || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getAllInventoryData() { this._handleResult(fetchCache().then(d => { const inv = d.inventory || []; const arr = Array.isArray(inv) ? inv : Object.values(inv); return arr.filter(i => i !== null && typeof i === 'object'); })); }
+    getAllInventoryData() { this._handleResult(fetchCache().then(d => bbInvRows(d.inventory))); }
 
     saveAuditRecord(payload) {
       this._handleResult(
@@ -1406,6 +1406,12 @@
   //   2) [[h1,h2],[v1,v2],...]                  （VBA RangeToJson2D：表頭列位置不固定，用 token 偵測）
   //   3) [{h1:v1,...}, ...]                     （物件陣列）
   //   4) {"0":{...}, "1":{...}}                 （索引物件）
+  // inventory 可能是陣列（舊）或以業務 key 為索引的物件（新 VBA）—— 兩種都轉成列陣列
+  function bbInvRows(v) {
+    const inv = v || [];
+    const arr = Array.isArray(inv) ? inv : Object.values(inv);
+    return arr.filter(function (i) { return i !== null && typeof i === 'object'; });
+  }
   const BB_HDR_TOKENS = {
     restock:      ["FROM_LOC_ID", "TAG_ID", "USER_DEF_TYPE_8"],
     alqty:        ["FROM_LOC", "PALLET_ID", "TASK_ID"],
