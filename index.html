@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261203t2"
+    APP_VERSION: "20261204t4"
   };
 
   let cachedData = null;
@@ -1251,12 +1251,125 @@
     return "";
   }
 
-  function fetchAndUpdateSyncTime(targetTitle, elementId) {
-    const el = document.getElementById(elementId); if (el) el.textContent = "--:--";
-    window.google.script.run.withSuccessHandler((res) => {
-        if (res && res.data) { const item = res.data.find(i => String(i["TITLE"]||"").trim() === targetTitle); if (item && el) el.textContent = String(item["DATA"]||"").trim(); }
-      }).getDbData();
+  /* ===== BB fixed 2026-12-04: 真實資料時間 ===== */
+const BB_TIME_MAP = {
+  'lastRefreshedTime': 'inventory',
+  'lastMapRefreshedTime': 'inventory',
+  'lastOrderStatusRefreshedTime': 'orderStatus',
+  'lastGaoRefreshedTime': 'gao',
+  'lastRecRefreshedTime': 'rec',
+  'lastLpRefreshedTime': 'loadplan',
+  'lastUphRefreshedTime': 'uph'
+};
+const BB_TITLE_TO_KEY = {
+  'upinventory': 'inventory',
+  'getupodstatus': 'orderStatus',
+  'disyncgooglesheet': 'gao',
+  'getupreceivedqty': 'rec',
+  'getloadingplan': 'loadplan',
+  'hourlykpi': 'uph'
+};
+
+function bbParseStamp(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') {
+    let d = new Date(v > 1e12 ? v : v * 1000);
+    return isNaN(d.getTime()) ? null : d;
   }
+  const s = String(v).trim();
+  if (/[Zz]$|[+-]\d{2}:?\d{2}$/.test(s)) {
+    const dz = new Date(s);
+    if (!isNaN(dz.getTime())) return dz;
+  }
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function bbNodeStamp(key) {
+  const d = (typeof cachedData !== 'undefined' && cachedData) ? cachedData : null;
+  if (!d) return null;
+  const st = d._stamps || {};
+  switch (key) {
+    case 'rec': return bbParseStamp(d.rec && d.rec.syncedAt);
+    case 'gao': return bbParseStamp(d.gao && d.gao.syncedAt);
+    case 'uph': return bbParseStamp((d.uph_full && d.uph_full.syncedAt) || (d.uph && d.uph.syncedAt));
+    case 'loadplan': return bbParseStamp(st.loadplan || st.LP);
+    case 'inventory': return bbParseStamp(st.inventory || st.Inventory);
+    case 'orderStatus': return bbParseStamp(st.orderstatus || st.orderStatus || st['order_status']);
+    default: return bbParseStamp(st[key]);
+  }
+}
+
+function bbGlobalStamp() {
+  const d = (typeof cachedData !== 'undefined' && cachedData) ? cachedData : null;
+  if (!d) return null;
+  const list = [];
+  const st = d._stamps || {};
+  Object.keys(st).forEach(k => list.push(bbParseStamp(st[k])));
+  ['rec', 'gao', 'uph_full', 'uph'].forEach(k => {
+    if (d[k] && d[k].syncedAt) list.push(bbParseStamp(d[k].syncedAt));
+  });
+  const ts = list.filter(x => x && !isNaN(x.getTime())).map(x => x.getTime());
+  return ts.length ? new Date(Math.max.apply(null, ts)) : null;
+}
+
+function bbPad2(n) { return (n < 10 ? '0' : '') + n; }
+
+function bbHkParts(d) {
+  const f = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  });
+  const o = {};
+  f.formatToParts(d).forEach(function (p) { if (p.type !== 'literal') o[p.type] = p.value; });
+  return o;
+}
+
+function bbFmtStamp(d) {
+  if (!d) return '--:--';
+  const a = bbHkParts(d);
+  const b = bbHkParts(new Date());
+  const hm = a.hour + ':' + a.minute;
+  const sameDay = a.year === b.year && a.month === b.month && a.day === b.day;
+  return sameDay ? hm : (a.month + '/' + a.day + ' ' + hm);
+}
+
+function bbAgeText(d) {
+  if (!d) return '';
+  const mins = Math.round((Date.now() - d.getTime()) / 60000);
+  if (mins < 1) return '剛剛';
+  if (mins < 60) return mins + ' 分鐘前';
+  if (mins < 1440) return Math.round(mins / 60) + ' 小時前';
+  return Math.round(mins / 1440) + ' 天前';
+}
+
+function applyNodeTime(elId, key) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  let d = bbNodeStamp(key);
+  let scope = '資料';
+  if (!d) { d = bbGlobalStamp(); scope = '全域'; }
+  if (!d) { el.textContent = '--:--'; return; }
+  el.textContent = bbFmtStamp(d);
+  const full = d.getFullYear() + '/' + bbPad2(d.getMonth() + 1) + '/' + bbPad2(d.getDate()) + ' ' +
+               bbPad2(d.getHours()) + ':' + bbPad2(d.getMinutes());
+  const mins = (Date.now() - d.getTime()) / 60000;
+  el.title = scope + '最後更新：' + full + '（' + bbAgeText(d) + '）';
+  el.style.color = mins > 90 ? '#ff003c' : '';
+}
+
+function bbRefreshAllTimes() {
+  Object.keys(BB_TIME_MAP).forEach(id => applyNodeTime(id, BB_TIME_MAP[id]));
+  if (typeof renderLpDataAge === 'function') { try { renderLpDataAge(); } catch (e) {} }
+}
+/* ===== BB fixed end ===== */
+
+function fetchAndUpdateSyncTime(targetTitle, elementId) {
+  const key = BB_TITLE_TO_KEY[String(targetTitle || '').trim().toLowerCase()] || null;
+  applyNodeTime(elementId, key);
+}
 
   let auditSoundEnabled = true; let audioCtx = null;
 
@@ -2873,7 +2986,41 @@
   let activeMapBatchFilter = 'ALL';
   const activeMapFilters = new Set();
 
-  function loadMapData() {
+  function bbPickAlRows(alRes) {
+  const rows = (alRes && Array.isArray(alRes.data)) ? alRes.data : [];
+  const usable = rows.filter(r => r && typeof r === 'object' && Object.keys(r).some(k => /LOC/i.test(k)));
+  if (usable.length >= 2) return rows;
+  try {
+    const raw = bbAlPickRows(cachedData);
+    const hdrs = (raw && raw.headers) || [];
+    const out = [];
+    ((raw && raw.data) || []).forEach(row => {
+      let o;
+      if (Array.isArray(row)) { o = {}; hdrs.forEach((hh, i) => { o[hh] = row[i]; }); }
+      else if (row && typeof row === 'object') { o = row; }
+      else { return; }
+      let loc = o.FROM_LOC_ID === null || o.FROM_LOC_ID === undefined ? '' : String(o.FROM_LOC_ID).trim();
+      if (!loc) return;
+      while (loc.length < 9) loc = '0' + loc;
+      const num = function (v) {
+        if (v === null || v === undefined) return '';
+        if (typeof v === 'number') return v > 1e15 ? v.toFixed(0) : String(v);
+        return String(v);
+      };
+      out.push({
+        FROM_LOC: loc,
+        PALLET_ID: num(o.PALLET_ID),
+        TASK_ID: num(o.TASK_ID),
+        BATCH: o.USER_DEF_TYPE_8 === null || o.USER_DEF_TYPE_8 === undefined ? '' : String(o.USER_DEF_TYPE_8),
+        QTY: num(o.QTY_TO_MOVE)
+      });
+    });
+    if (out.length) return out;
+  } catch (e) { }
+  return rows;
+}
+
+function loadMapData() {
     let timer = startLoadingMsg('mapMsgArea', 'MAP LAYOUT');
 
     window.google.script.run.withSuccessHandler((res) => {
@@ -2910,7 +3057,7 @@
       });
 
       window.google.script.run.withSuccessHandler((alRes) => {
-        globalAlData = alRes && alRes.data ? alRes.data : [];
+        globalAlData = bbPickAlRows(alRes);
 
         globalAlData.forEach(item => {
             let locKey = Object.keys(item).find(k => String(k).toUpperCase().includes("LOC"));
@@ -3999,6 +4146,9 @@
       document.getElementById('arAppContainer').style.display = 'none';
   }
 
+
+setInterval(function () { try { bbRefreshAllTimes(); } catch (e) {} }, 60000);
+setTimeout(function () { try { bbRefreshAllTimes(); } catch (e) {} }, 1500);
 </script>
 
 </body>
