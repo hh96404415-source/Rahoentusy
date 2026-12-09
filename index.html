@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261204t6"
+    APP_VERSION: "20261209t1"
   };
 
   let cachedData = null;
@@ -2321,6 +2321,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     let todayTdc = 0;
     let thisWeekPcs = 0;
     let lastWeekPcs = 0;
+    let lastRowIsToday = false;
 
     if (res && res.data && res.data.length > 0 && res.headers) {
       let lastRow = res.data[0]; 
@@ -2330,6 +2331,8 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
       let dateCol = res.headers.find(c => String(c).toUpperCase().includes("DATE") || String(c).toUpperCase().includes("日期")) || "Date";
       let now = new Date();
+      let rowDm = String(lastRow[dateCol] || "").match(/(\d{1,2})\/(\d{1,2})/);
+      lastRowIsToday = !!(rowDm && parseInt(rowDm[1], 10) === now.getDate() && parseInt(rowDm[2], 10) === (now.getMonth() + 1));
       let mondayOf = d => { let dd = new Date(d); let diff = (dd.getDay() + 6) % 7; dd.setDate(dd.getDate() - diff); dd.setHours(0,0,0,0); return dd; };
       let thisMonday = mondayOf(now);
       let lastMonday = new Date(thisMonday); lastMonday.setDate(thisMonday.getDate() - 7);
@@ -2404,6 +2407,15 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     if (elUphThisWeek) elUphThisWeek.textContent = thisWeekPcs;
     let elUphLastWeek = document.getElementById('totUphLastWeek');
     if (elUphLastWeek) elUphLastWeek.textContent = lastWeekPcs;
+
+    // REC sum box: UPD = today's received PCS, live from the UPH node.
+    // The old source (db.UPD from the CCHH dashboard) is stale whenever that legacy feed stops,
+    // which made UPD show a number from days ago (and even exceed PRED). Only used as a fallback.
+    let recUpdEl = document.getElementById('totRecUpd');
+    if (recUpdEl && res && res.data && res.data.length) {
+        recUpdEl.textContent = lastRowIsToday ? todayTdc : 0;
+        window.__recUpdFromUph = true;
+    }
     
     let elUphPred = document.getElementById('totUphPred');
     if (elUphPred) elUphPred.textContent = todayPred;
@@ -2414,6 +2426,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
   function loadRecDataList() {
     let timer = startLoadingMsg('recMsgArea', 'REC STAT');
+    window.__recUpdFromUph = false;
     window.google.script.run.withSuccessHandler((res) => { 
         stopLoadingMsg('recMsgArea', timer); 
         fetchAndUpdateSyncTime('GetUpReceivedQty', 'lastRecRefreshedTime'); 
@@ -2426,7 +2439,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     window.google.script.run.withSuccessHandler((dbRes) => {
       if (dbRes && dbRes.data) {
         const updItem = dbRes.data.find(i => String(i["TITLE"]||"").trim().toUpperCase() === "UPD");
-        if (updItem && document.getElementById('totRecUpd')) {
+        if (updItem && document.getElementById('totRecUpd') && !window.__recUpdFromUph) {
           document.getElementById('totRecUpd').textContent = updItem["DATA"];
         }
       }
