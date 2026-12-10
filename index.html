@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Rahoentusy WMS [TEST]</title>
+  <title>Rahoentusy WMS</title>
   
   <meta property="og:title" content="CheckerLaboratory" />
   <meta property="og:description" content="RahoentusyLaboratory" />
@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261209t1"
+    APP_VERSION: "20261210t1"
   };
 
   let cachedData = null;
@@ -1534,6 +1534,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     report_query: ["SHIP_BY_DATE", "ORDER ID", "ORDER BATCH"],
     gadi:         ["S/O#", "MAB", "SCM NO."],
     gareceived:   ["ORDER NUMBER", "SEASON", "SCM NUMBER"],
+    gao:          ["ACTUAL DATE", "S/O", "PCS"],
     loadplan:     ["DETAILSIN", "CTNO", "CBMO"]
   };
   // 固定欄序節點：若節點沒有表頭列（例如有人把 loadplan 直寫成純資料），用這個補回欄名，
@@ -2065,6 +2066,11 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         out.add('SS' + yearHint + bbPad4(m[1]) + String.fromCharCode(c));
       return out;
     }
+    // 不帶 SS 前綴、後綴 3 個字母以上（例如 483ABC → SS270483A/B/C）
+    if ((m = t.match(/^(\d{3,4})([A-Z]{2,})$/))) {
+      for (let i = 0; i < m[2].length; i++) out.add('SS' + yearHint + bbPad4(m[1]) + m[2][i]);
+      return out;
+    }
     if ((m = t.match(/^(\d{3,4})([A-Z]{1,2})?$/))) {
       const base = 'SS' + yearHint + bbPad4(m[1]);
       if (!m[2]) out.add(base);
@@ -2093,71 +2099,101 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     return out;
   }
 
+  // 共用小工具：找欄位索引 / 讀數字（GOH → 0 但標記）/ 正規化 S/O / 取索引條目
+  function bbPickIdx(H, names) {
+    for (let a = 0; a < names.length; a++) {
+      const want = bbNormHead(names[a]);
+      for (let i = 0; i < H.length; i++) if (bbNormHead(H[i]) === want) return i;
+    }
+    return -1;
+  }
+  function bbReadNum(v) {
+    if (v == null) return { n: 0, goh: false };
+    if (typeof v === 'string') {
+      const s = v.trim().toUpperCase();
+      if (s === 'GOH') return { n: 0, goh: true };
+      if (s === '' || s === 'NA' || s === '-' || s === 'N/A') return { n: 0, goh: false };
+      return { n: bbNum(s.replace(/,/g, '')), goh: false };
+    }
+    return { n: bbNum(v), goh: false };
+  }
+  function bbNormSo(v) {
+    if (v == null) return '';
+    return String(v).toUpperCase().replace(/^GAO-/, '').replace(/\s+/g, '').trim();
+  }
+  function bbIdxEnt(idx, code) {
+    let e = idx.get(code);
+    if (!e) { e = { gp: 0, gc: 0, gb: 0, rp: 0, rc: 0, rb: 0, goh: 0 }; idx.set(code, e); }
+    return e;
+  }
+
   async function bbBuildSoIndex() {
     let d = null;
     try { d = await fetchCache(); } catch (e) { return null; }
+    // 20261210： gao （GAO DI，已按 S/O 拆好）當「主來源」，1y / 2y 的 LP 才會顯示一致。
+    // 舊的 gadi 是計畫明細，整櫃件數會全掛在單一 S/O（A 有 5,202 / B 是 0），
+    // 再跟 gareceived 的實收（A 190 / B 5,012）逐個 SO 混用 → 同一櫃算兩次（10,214）。
+    // 所以 gao 有資料就用 gao；只有 gao 不存在時，才退回 gadi + gareceived。
+    const gaoIdx = bbBuildSoIndexFromGao(d);
+    if (gaoIdx) return gaoIdx;
+
     const gadi = bbNodeShape(d && d.gadi, BB_HDR_TOKENS.gadi);
     const gr = bbNodeShape(d && d.gareceived, BB_HDR_TOKENS.gareceived);
     if (!gadi || !gr || !Array.isArray(gadi.data) || !Array.isArray(gr.data)) return null;
 
     const gh = gadi.headers || [], grh = gr.headers || [];
     const idx = new Map();
-    const ent = code => {
-      let e = idx.get(code);
-      if (!e) { e = { gp: 0, gc: 0, gb: 0, rp: 0, rc: 0, rb: 0, goh: 0 }; idx.set(code, e); }
-      return e;
-    };
-    const pick = (H, names) => {
-      for (let a = 0; a < names.length; a++) {
-        const want = bbNormHead(names[a]);
-        for (let i = 0; i < H.length; i++) if (bbNormHead(H[i]) === want) return i;
-      }
-      return -1;
-    };
-    const gSo = pick(gh, ['S/O#', 'SO', 'S/O']), gCtns = pick(gh, ['No.-of-Ctns', 'CTNS']),
-          gCbm = pick(gh, ['CBM']), gPcs = pick(gh, ['PCS']);
-    const rSo = pick(grh, ['Order number', 'SO']), rCtns = pick(grh, ['Expected Qty(No. of Ctns)', 'Expected Qty(No. of CTN)', 'CTNS', 'No.-of-Ctns']),
-          rCbm = pick(grh, ['Volume CBM', 'Volume (CBM)', 'CBM']), rPcs = pick(grh, ['Expected Qty(No. of PCS)', 'PCS']);
+    const gSo = bbPickIdx(gh, ['S/O#', 'SO', 'S/O']), gCtns = bbPickIdx(gh, ['No.-of-Ctns', 'CTNS']),
+          gCbm = bbPickIdx(gh, ['CBM']), gPcs = bbPickIdx(gh, ['PCS']);
+    const rSo = bbPickIdx(grh, ['Order number', 'SO']), rCtns = bbPickIdx(grh, ['Expected Qty(No. of Ctns)', 'Expected Qty(No. of CTN)', 'CTNS', 'No.-of-Ctns']),
+          rCbm = bbPickIdx(grh, ['Volume CBM', 'Volume (CBM)', 'CBM']), rPcs = bbPickIdx(grh, ['Expected Qty(No. of PCS)', 'PCS']);
     if (gSo < 0 || rSo < 0) return null;
 
-    const readNum = v => {
-      if (v == null) return { n: 0, goh: false };
-      if (typeof v === 'string') {
-        const s = v.trim().toUpperCase();
-        if (s === 'GOH') return { n: 0, goh: true };
-        if (s === '' || s === 'NA' || s === '-' || s === 'N/A') return { n: 0, goh: false };
-        return { n: bbNum(s.replace(/,/g, '')), goh: false };
-      }
-      return { n: bbNum(v), goh: false };
-    };
-    const norm = v => {
-      if (v == null) return '';
-      return String(v).toUpperCase().replace(/^GAO-/, '').replace(/\s+/g, '').trim();
-    };
-
     gadi.data.forEach(r => {
-      const so = norm(r[gh[gSo]]); if (!so) return;
-      const e = ent(so);
-      const c = readNum(gCtns >= 0 ? r[gh[gCtns]] : 0);
+      const so = bbNormSo(r[gh[gSo]]); if (!so) return;
+      const e = bbIdxEnt(idx, so);
+      const c = bbReadNum(gCtns >= 0 ? r[gh[gCtns]] : 0);
       e.gc += c.n; if (c.goh) e.goh++;
-      e.gb += readNum(gCbm >= 0 ? r[gh[gCbm]] : 0).n;
-      e.gp += readNum(gPcs >= 0 ? r[gh[gPcs]] : 0).n;
+      e.gb += bbReadNum(gCbm >= 0 ? r[gh[gCbm]] : 0).n;
+      e.gp += bbReadNum(gPcs >= 0 ? r[gh[gPcs]] : 0).n;
     });
     gr.data.forEach(r => {
-      const so = norm(r[grh[rSo]]); if (!so) return;
-      const e = ent(so);
-      const c = readNum(rCtns >= 0 ? r[grh[rCtns]] : 0);
+      const so = bbNormSo(r[grh[rSo]]); if (!so) return;
+      const e = bbIdxEnt(idx, so);
+      const c = bbReadNum(rCtns >= 0 ? r[grh[rCtns]] : 0);
       e.rc += c.n;
-      e.rb += readNum(rCbm >= 0 ? r[grh[rCbm]] : 0).n;
-      e.rp += readNum(rPcs >= 0 ? r[grh[rPcs]] : 0).n;
+      e.rb += bbReadNum(rCbm >= 0 ? r[grh[rCbm]] : 0).n;
+      e.rp += bbReadNum(rPcs >= 0 ? r[grh[rPcs]] : 0).n;
     });
     return idx;
+  }
+
+  // 正式站備援：gao（GAO DI）本身就是「S/O · PCS · Ctns · CBM」，欄名不同但語意一樣
+  function bbBuildSoIndexFromGao(d) {
+    const gao = bbNodeShape(d && d.gao, BB_HDR_TOKENS.gao);
+    if (!gao || !Array.isArray(gao.data) || !gao.data.length) return null;
+    const H = gao.headers || [];
+    const iSo = bbPickIdx(H, ['S/O', 'SO', 'S/O#']);
+    if (iSo < 0) return null;
+    const iPcs = bbPickIdx(H, ['PCS']), iCtns = bbPickIdx(H, ['Ctns', 'CTNS', 'No.-of-Ctns']), iCbm = bbPickIdx(H, ['CBM']);
+    const idx = new Map();
+    gao.data.forEach(r => {
+      const so = bbNormSo(r[H[iSo]]); if (!so) return;
+      const e = bbIdxEnt(idx, so);
+      const c = bbReadNum(iCtns >= 0 ? r[H[iCtns]] : 0);
+      e.gc += c.n; if (c.goh) e.goh++;
+      e.gb += bbReadNum(iCbm >= 0 ? r[H[iCbm]] : 0).n;
+      e.gp += bbReadNum(iPcs >= 0 ? r[H[iPcs]] : 0).n;
+    });
+    idx.__gao = true;
+    return idx.size ? idx : null;
   }
 
   async function bbEnrichLoadplan(res) {
     if (!res || !Array.isArray(res.data)) return;
     const idx = await bbBuildSoIndex();
     if (!idx) return;                       // gadi / gareceived 節點未就緒 → 保持原樣
+    const fillOnly = !!idx.__gao;           // gao 備援：只補空白，不覆寫表上原有數字
     const known = new Set(idx.keys());
     const H = res.headers || [];
     let iSo = -1, iDin = -1, iPcs = -1, iCtns = -1;
@@ -2193,22 +2229,28 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       const pcsCell = tr.children[vPcs], ctnsCell = tr.children[vCtns];
       if (!pcsCell || !ctnsCell) return;
 
-      if (codes.size > 0 && pcs > 0) {
-        const old = parseFloat(row[H[iPcs]]);
-        const isFill = !(old > 0), isCorr = !isFill && Math.round(old) !== Math.round(pcs);
-        pcsCell.innerHTML = Math.round(pcs).toLocaleString() + (isFill ? '*' : (isCorr ? '✎' : ''));
-        pcsCell.style.cssText = `font-size:14px;font-weight:800;color:${isFill ? '#22d3ee' : (isCorr ? '#fbbf24' : '#fde047')};`;
-        pcsCell.title = isFill ? '客戶數據算出（原空白）'
-          : (isCorr ? `原值 ${Math.round(old)} → 現值 ${Math.round(pcs)}（${codes.size} 個 SO）`
-                    : `與客戶數據一致（${codes.size} 個 SO）`);
+      const oldPcs = parseFloat(row[H[iPcs]]);
+      const oldCtns = parseFloat(row[H[iCtns]]);
+      // gao 備援（正式站）：GAO DI 只是「今日起」的計畫，某些 SO 還沒進來，
+      // 所以只補空白、不改原有數字；箱數明顯少於表上時標「~」表示偏低。
+      const partial = !!(fillOnly && ctns > 0 && oldCtns > 0 && ctns < oldCtns * 0.9);
+
+      if (codes.size > 0 && pcs > 0 && (!fillOnly || !(oldPcs > 0))) {
+        const isFill = !(oldPcs > 0), isCorr = !isFill && Math.round(oldPcs) !== Math.round(pcs);
+        pcsCell.innerHTML = Math.round(pcs).toLocaleString() + (partial ? '~' : (isFill ? '*' : (isCorr ? '✎' : '')));
+        pcsCell.style.cssText = `font-size:14px;font-weight:800;color:${(partial || isCorr) ? '#fbbf24' : (isFill ? '#22d3ee' : '#fde047')};`;
+        pcsCell.title = partial
+          ? `SO 未全部在 GAO DI（${Math.round(ctns)}／${Math.round(oldCtns)} 箱），PCS 偏低`
+          : (isFill ? '客戶數據算出（原空白）'
+            : (isCorr ? `原值 ${Math.round(oldPcs)} → 現值 ${Math.round(pcs)}（${codes.size} 個 SO）`
+                      : `與客戶數據一致（${codes.size} 個 SO）`));
       }
-      if (ctns > 0) {
-        const old = parseFloat(row[H[iCtns]]);
-        const isFill = !(old > 0), isCorr = !isFill && Math.round(old) !== Math.round(ctns);
+      if (ctns > 0 && (!fillOnly || !(oldCtns > 0))) {
+        const isFill = !(oldCtns > 0), isCorr = !isFill && Math.round(oldCtns) !== Math.round(ctns);
         ctnsCell.innerHTML = Math.round(ctns) + (isFill ? '*' : (isCorr ? '✎' : ''));
         ctnsCell.style.cssText = `font-size:14px;font-weight:800;color:${isFill ? '#22d3ee' : (isCorr ? '#fbbf24' : '')};`;
         ctnsCell.title = `Σ 客戶 CTNS（${codes.size} 個 SO）`;
-      } else if (codes.size > 0 && nGoh === codes.size) {
+      } else if (ctns <= 0 && codes.size > 0 && nGoh === codes.size) {
         ctnsCell.innerHTML = 'GOH';
         ctnsCell.style.cssText = 'font-size:13px;font-weight:700;color:#666;font-style:italic;';
         ctnsCell.title = '掛衣（GOH），不裝箱，故無 CTNS';
@@ -2223,8 +2265,9 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       d.innerHTML =
         '<span style="color:#22d3ee;">* 原空白→已補</span>' +
         '<span style="color:#fbbf24;">✎ 已更正</span>' +
+        '<span style="color:#fbbf24;">~ SO 未齊全</span>' +
         '<span style="color:#666;">GOH 掛衣無箱</span>' +
-        '<span style="color:var(--text-muted);">PCS/CTNS ← GADI→GAReceived</span>';
+        '<span style="color:var(--text-muted);">PCS/CTNS ← ' + (fillOnly ? 'GAO DI' : 'GADI→GAReceived') + '</span>';
       box.appendChild(d);
     }
   }
