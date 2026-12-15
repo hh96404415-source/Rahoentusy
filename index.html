@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t2"
+    APP_VERSION: "20261216t3"
   };
 
   let cachedData = null;
@@ -1949,14 +1949,15 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   }
 
   let bbLastPivotBp = null;
+  const bbPivotBatchFilter = new Set();
 
-  function bbTogglePivotCountry(val) {
+  function bbTogglePivotBatch(val) {
     if (val === 'ALL') {
-      orderStatusMultiFilters.country.clear();
-    } else if (orderStatusMultiFilters.country.has(val)) {
-      orderStatusMultiFilters.country.delete(val);
+      bbPivotBatchFilter.clear();
+    } else if (bbPivotBatchFilter.has(val)) {
+      bbPivotBatchFilter.delete(val);
     } else {
-      orderStatusMultiFilters.country.add(val);
+      bbPivotBatchFilter.add(val);
     }
     if (bbLastPivotBp) bbRenderPivot(bbLastPivotBp);
   }
@@ -1965,30 +1966,37 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     bbLastPivotBp = bp;
     const allList = bp.buckets;
 
-    // 1) NAT country multi-filter bar (aligned with YY renderOrderStatusData)
-    const countryCounts = new Map();
+    // 1) BAT batch multi-filter bar: <flag><suffix> (e.g. [JP flag]14), clean without counts
+    const batchCountryMap = new Map();
     allList.forEach(b => {
-      const code = String(b.country || '').trim().toUpperCase();
-      if (code && code !== '-') countryCounts.set(code, (countryCounts.get(code) || 0) + 1);
+      const batch = String(b.batchCountry || '').trim().toUpperCase();
+      const country = String(b.country || '').trim().toUpperCase();
+      if (batch && batch !== '-') {
+        if (!batchCountryMap.has(batch)) batchCountryMap.set(batch, country || batch.substring(0, 3));
+      }
     });
     const filterGroup = document.getElementById('orderStatusFilterGroup');
     if (filterGroup) {
-      if (countryCounts.size > 0) {
+      if (batchCountryMap.size > 0) {
         filterGroup.style.display = 'flex';
         filterGroup.style.flexDirection = 'column';
         filterGroup.style.gap = '4px';
         filterGroup.style.marginBottom = '6px';
-        const hasFilter = orderStatusMultiFilters.country.size > 0;
+        const hasFilter = bbPivotBatchFilter.size > 0;
         let fHtml = `<div class="goh-filter-row" style="display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.05);">`;
-        fHtml += `<span class="goh-filter-label" style="font-size: 10px; color: var(--accent-cyan); font-family: 'Roboto Mono', monospace; font-weight: bold; display: flex; align-items: center; justify-content: center; min-width: 32px; background: rgba(56, 189, 248, 0.1); border-radius: 4px; padding: 2px 4px;">NAT</span>`;
-        fHtml += `<button class="filter-btn-compact ${hasFilter ? '' : 'active'}" data-type="country" data-val="ALL" onclick="bbTogglePivotCountry('ALL')">ALL <span style="color:var(--text-muted); font-size:9px;">(${allList.length})</span></button>`;
-        Array.from(countryCounts.keys()).sort().forEach(countryCode => {
-          const isActive = orderStatusMultiFilters.country.has(countryCode) ? 'active' : '';
-          const style = orderStatusMultiFilters.country.has(countryCode)
+        fHtml += `<span class="goh-filter-label" style="font-size: 10px; color: var(--accent-cyan); font-family: 'Roboto Mono', monospace; font-weight: bold; display: flex; align-items: center; justify-content: center; min-width: 32px; background: rgba(56, 189, 248, 0.1); border-radius: 4px; padding: 2px 4px;">BAT</span>`;
+        fHtml += `<button class="filter-btn-compact ${hasFilter ? '' : 'active'}" data-type="batch" data-val="ALL" onclick="bbTogglePivotBatch('ALL')">ALL</button>`;
+        Array.from(batchCountryMap.keys()).sort().forEach(batchCode => {
+          const isActive = bbPivotBatchFilter.has(batchCode) ? 'active' : '';
+          const style = bbPivotBatchFilter.has(batchCode)
             ? 'color:var(--status-yellow); border-color:var(--status-yellow);'
             : 'color:var(--status-yellow); border-color:var(--border-light);';
-          const flagHtml = getFlagHtml(countryCode);
-          fHtml += `<button class="filter-btn-compact ${isActive}" data-type="country" data-val="${countryCode}" onclick="bbTogglePivotCountry('${countryCode}')" style="${style}">${flagHtml}${countryCode} <span style="color:var(--text-muted); font-size:9px;">(${countryCounts.get(countryCode)})</span></button>`;
+          const ctry = batchCountryMap.get(batchCode) || '';
+          const flagHtml = getFlagHtml(ctry);
+          const suffix = (flagHtml && ctry && batchCode.startsWith(ctry) && batchCode.length > ctry.length)
+            ? batchCode.slice(ctry.length)
+            : (flagHtml && /^[A-Z]{3}\d+/.test(batchCode) ? batchCode.slice(3) : batchCode);
+          fHtml += `<button class="filter-btn-compact ${isActive}" data-type="batch" data-val="${batchCode}" onclick="bbTogglePivotBatch('${batchCode}')" style="${style}" title="${batchCode}">${flagHtml}${suffix}</button>`;
         });
         fHtml += `</div>`;
         filterGroup.innerHTML = fHtml;
@@ -1997,23 +2005,28 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       }
     }
 
-    const list = orderStatusMultiFilters.country.size > 0
-      ? allList.filter(b => orderStatusMultiFilters.country.has(String(b.country || '').trim().toUpperCase()))
+    // 2) SUMBOX stays fixed on ALL orders (aligned with YY: 4 metrics, plain integer)
+    const allTot = { n: 0 };
+    BB_SUM_KEYS.forEach(k => allTot[k] = 0);
+    allList.forEach(b => { allTot.n += b.n; BB_SUM_KEYS.forEach(k => allTot[k] += b[k]); });
+
+    const mc = document.getElementById('orderStatusMetricsContainer');
+    if (mc) {
+      mc.innerHTML = '';
+      [['-AMR', allTot.amr], ['-M', allTot.m], ['-PACK', allTot.pack], ['-MA', allTot.kai]].forEach(p => {
+        mc.innerHTML += `<div class="summary-item-compact">${p[0]}:<span>${Math.round(p[1])}</span></div>`;
+      });
+    }
+    document.getElementById('orderStatusSummaryBox').style.display = 'flex';
+
+    // 3) Filtered rows & yellow TOTAL row (.gao-total-row) sum ONLY filtered BATCHes
+    const list = bbPivotBatchFilter.size > 0
+      ? allList.filter(b => bbPivotBatchFilter.has(String(b.batchCountry || '').trim().toUpperCase()))
       : allList;
 
     const tot = { n: 0 };
     BB_SUM_KEYS.forEach(k => tot[k] = 0);
     list.forEach(b => { tot.n += b.n; BB_SUM_KEYS.forEach(k => tot[k] += b[k]); });
-
-    // 2) SUMBOX aligned with YY: 4 metrics (-AMR, -M, -PACK, -MA), plain integer without commas
-    const mc = document.getElementById('orderStatusMetricsContainer');
-    if (mc) {
-      mc.innerHTML = '';
-      [['-AMR', tot.amr], ['-M', tot.m], ['-PACK', tot.pack], ['-MA', tot.kai]].forEach(p => {
-        mc.innerHTML += `<div class="summary-item-compact">${p[0]}:<span>${Math.round(p[1])}</span></div>`;
-      });
-    }
-    document.getElementById('orderStatusSummaryBox').style.display = 'flex';
 
     let h = `<table class="compact-table"><thead><tr><th>COUNTRY</th><th>SBD</th><th>BATCH</th><th>VAS</th>`;
     BB_PIVOT_VIEW.forEach(v => h += `<th>${v.label}</th>`);
