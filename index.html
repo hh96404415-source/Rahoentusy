@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t3"
+    APP_VERSION: "20261216t4"
   };
 
   let cachedData = null;
@@ -1613,8 +1613,10 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   function bbAlNormalize(row) {
     if (row && row["FROM_LOC_ID"] !== undefined) {
       var batch = String(row["USER_DEF_TYPE_8"] == null ? '' : row["USER_DEF_TYPE_8"]).trim();
+      var loc = String(row["FROM_LOC_ID"] == null ? '' : row["FROM_LOC_ID"]).trim();
+      if (/^\d{7,8}$/.test(loc)) loc = loc.padStart(9, '0');
       return {
-        "FROM_LOC": row["FROM_LOC_ID"],
+        "FROM_LOC": loc,
         "PALLET_ID": row["PALLET_ID"],
         "TAG_ID": row["TAG_ID"],
         "TASK_ID": row["TASK_ID"],
