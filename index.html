@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261210t1"
+    APP_VERSION: "20261216t1"
   };
 
   let cachedData = null;
@@ -1616,6 +1616,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       return {
         "FROM_LOC": row["FROM_LOC_ID"],
         "PALLET_ID": row["PALLET_ID"],
+        "TAG_ID": row["TAG_ID"],
         "TASK_ID": row["TASK_ID"],
         "BATCH": batch ? batch.substring(0, 5) : "",
         "BARCODE": row["BARCODE"],
@@ -1639,7 +1640,9 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       rows.forEach(i => {
         const loc = String(i["FROM_LOC"] || "").trim();
         if (loc && loc !== "-") dynLocs.add(loc);
-        const pl = String(i["PALLET_ID"] || "").trim();
+        const plRaw = String(i["PALLET_ID"] || "").trim();
+        const tagRaw = String(i["TAG_ID"] || "").trim();
+        const pl = (plRaw && plRaw !== "-") ? plRaw : tagRaw;
         if (pl && pl !== "-") dynPl.add(pl);
         dynQty += (parseFloat(i["QTY"]) || 0);
       });
@@ -3069,6 +3072,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       out.push({
         FROM_LOC: loc,
         PALLET_ID: num(o.PALLET_ID),
+        TAG_ID: num(o.TAG_ID),
         TASK_ID: num(o.TASK_ID),
         BATCH: o.USER_DEF_TYPE_8 === null || o.USER_DEF_TYPE_8 === undefined ? '' : String(o.USER_DEF_TYPE_8),
         QTY: num(o.QTY_TO_MOVE)
@@ -3207,6 +3211,11 @@ function loadMapData() {
 
           let palletKey = Object.keys(item).find(k => String(k).toUpperCase().includes("PALLET") || String(k).toUpperCase().includes("PL"));
           let pallet = palletKey ? String(item[palletKey] || "").trim() : "-";
+          if (!pallet || pallet === "-") {
+            let tagKey = Object.keys(item).find(k => String(k).toUpperCase().includes("TAG"));
+            let tag = tagKey ? String(item[tagKey] || "").trim() : "";
+            if (tag && tag !== "-") pallet = tag;
+          }
 
           let qtyKey = Object.keys(item).find(k => String(k).toUpperCase().includes("QTY"));
           let qty = qtyKey ? String(item[qtyKey] || "").trim() : "0";
