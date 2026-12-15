@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t1"
+    APP_VERSION: "20261216t2"
   };
 
   let cachedData = null;
@@ -1948,18 +1948,69 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     return { buckets: list, cols: c, headers: H, rows: rows };
   }
 
+  let bbLastPivotBp = null;
+
+  function bbTogglePivotCountry(val) {
+    if (val === 'ALL') {
+      orderStatusMultiFilters.country.clear();
+    } else if (orderStatusMultiFilters.country.has(val)) {
+      orderStatusMultiFilters.country.delete(val);
+    } else {
+      orderStatusMultiFilters.country.add(val);
+    }
+    if (bbLastPivotBp) bbRenderPivot(bbLastPivotBp);
+  }
+
   function bbRenderPivot(bp) {
-    const list = bp.buckets;
+    bbLastPivotBp = bp;
+    const allList = bp.buckets;
+
+    // 1) NAT country multi-filter bar (aligned with YY renderOrderStatusData)
+    const countryCounts = new Map();
+    allList.forEach(b => {
+      const code = String(b.country || '').trim().toUpperCase();
+      if (code && code !== '-') countryCounts.set(code, (countryCounts.get(code) || 0) + 1);
+    });
+    const filterGroup = document.getElementById('orderStatusFilterGroup');
+    if (filterGroup) {
+      if (countryCounts.size > 0) {
+        filterGroup.style.display = 'flex';
+        filterGroup.style.flexDirection = 'column';
+        filterGroup.style.gap = '4px';
+        filterGroup.style.marginBottom = '6px';
+        const hasFilter = orderStatusMultiFilters.country.size > 0;
+        let fHtml = `<div class="goh-filter-row" style="display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.05);">`;
+        fHtml += `<span class="goh-filter-label" style="font-size: 10px; color: var(--accent-cyan); font-family: 'Roboto Mono', monospace; font-weight: bold; display: flex; align-items: center; justify-content: center; min-width: 32px; background: rgba(56, 189, 248, 0.1); border-radius: 4px; padding: 2px 4px;">NAT</span>`;
+        fHtml += `<button class="filter-btn-compact ${hasFilter ? '' : 'active'}" data-type="country" data-val="ALL" onclick="bbTogglePivotCountry('ALL')">ALL <span style="color:var(--text-muted); font-size:9px;">(${allList.length})</span></button>`;
+        Array.from(countryCounts.keys()).sort().forEach(countryCode => {
+          const isActive = orderStatusMultiFilters.country.has(countryCode) ? 'active' : '';
+          const style = orderStatusMultiFilters.country.has(countryCode)
+            ? 'color:var(--status-yellow); border-color:var(--status-yellow);'
+            : 'color:var(--status-yellow); border-color:var(--border-light);';
+          const flagHtml = getFlagHtml(countryCode);
+          fHtml += `<button class="filter-btn-compact ${isActive}" data-type="country" data-val="${countryCode}" onclick="bbTogglePivotCountry('${countryCode}')" style="${style}">${flagHtml}${countryCode} <span style="color:var(--text-muted); font-size:9px;">(${countryCounts.get(countryCode)})</span></button>`;
+        });
+        fHtml += `</div>`;
+        filterGroup.innerHTML = fHtml;
+      } else {
+        filterGroup.style.display = 'none';
+      }
+    }
+
+    const list = orderStatusMultiFilters.country.size > 0
+      ? allList.filter(b => orderStatusMultiFilters.country.has(String(b.country || '').trim().toUpperCase()))
+      : allList;
+
     const tot = { n: 0 };
     BB_SUM_KEYS.forEach(k => tot[k] = 0);
     list.forEach(b => { tot.n += b.n; BB_SUM_KEYS.forEach(k => tot[k] += b[k]); });
 
+    // 2) SUMBOX aligned with YY: 4 metrics (-AMR, -M, -PACK, -MA), plain integer without commas
     const mc = document.getElementById('orderStatusMetricsContainer');
     if (mc) {
       mc.innerHTML = '';
-      [['單數', tot.n], ['粒數', tot.pcs], ['-AMR', tot.amr], ['-M', tot.m],
-       ['-PACK', tot.pack], ['-MA', tot.kai]].forEach(p => {
-        mc.innerHTML += `<div class="summary-item-compact">${p[0]}:<span>${Math.round(p[1]).toLocaleString()}</span></div>`;
+      [['-AMR', tot.amr], ['-M', tot.m], ['-PACK', tot.pack], ['-MA', tot.kai]].forEach(p => {
+        mc.innerHTML += `<div class="summary-item-compact">${p[0]}:<span>${Math.round(p[1])}</span></div>`;
       });
     }
     document.getElementById('orderStatusSummaryBox').style.display = 'flex';
@@ -1987,6 +2038,8 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   }
 
   function bbShowOd(b, bp) {
+    const fg = document.getElementById('orderStatusFilterGroup');
+    if (fg) fg.style.display = 'none';
     const H = bp.headers, c = bp.cols;
     const get = (r, k) => (c[k] >= 0 ? r[H[c[k]]] : '');
     const tot = {};
@@ -3069,12 +3122,13 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         if (typeof v === 'number') return v > 1e15 ? v.toFixed(0) : String(v);
         return String(v);
       };
+      const rawBatch = (o.USER_DEF_TYPE_8 === null || o.USER_DEF_TYPE_8 === undefined) ? '' : String(o.USER_DEF_TYPE_8).trim();
       out.push({
         FROM_LOC: loc,
         PALLET_ID: num(o.PALLET_ID),
         TAG_ID: num(o.TAG_ID),
         TASK_ID: num(o.TASK_ID),
-        BATCH: o.USER_DEF_TYPE_8 === null || o.USER_DEF_TYPE_8 === undefined ? '' : String(o.USER_DEF_TYPE_8),
+        BATCH: rawBatch ? rawBatch.substring(0, 5) : '',
         QTY: num(o.QTY_TO_MOVE)
       });
     });
