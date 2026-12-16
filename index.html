@@ -654,13 +654,15 @@
   <!-- LP View -->
   <div id="lpView" class="view-section" style="display: none;">
     <div id="lpMsgArea" class="message"></div>
-    <div class="summary-box-compact" id="lpSummaryBox" style="display: none;">
-      <div class="summary-item-compact">ROWS:<span id="totLpRows">0</span></div>
-      <div style="margin-left: auto; display:flex; align-items:center; gap:4px;">
-        <span id="lpDataAge" style="font-size: 10px; color: #64748b; font-family:'Roboto Mono'; background:rgba(100,116,139,.14); padding:1px 6px; border-radius:9px;" title="LP 由 Loading Plan 每 60 分鐘更新一次">資料 --:--</span>
-        <span id="lastLpRefreshedTime" style="font-size: 10px; color: var(--text-muted); font-family:'Roboto Mono';">--:--</span>
-        <button class="icon-btn" style="min-width: 24px; height:24px;" onclick="forceRefreshData()"><i class="ph ph-arrows-clockwise" style="font-size:12px;"></i></button>
+    <div class="summary-box-compact" id="lpSummaryBox" style="display: none; flex-direction: column; align-items: stretch; gap: 4px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%;">
+        <div id="lpTodaySummary" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"></div>
+        <div style="margin-left: auto; display:flex; align-items:center; gap:4px;">
+          <span id="lastLpRefreshedTime" style="font-size: 10px; color: var(--text-muted); font-family:'Roboto Mono';">--:--</span>
+          <button class="icon-btn" style="min-width: 24px; height:24px;" onclick="forceRefreshData()"><i class="ph ph-arrows-clockwise" style="font-size:12px;"></i></button>
+        </div>
       </div>
+      <div id="lpNextDaysSummary" style="display:none; flex-wrap:wrap; gap:6px; padding-top:3px; border-top:1px solid rgba(148,163,184,0.16); font-size:11px; font-family:'Roboto Mono',monospace;"></div>
     </div>
     <div class="compact-table-wrapper"><div id="lpTableContainer"></div></div>
   </div>
@@ -801,7 +803,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261217t1"
+    APP_VERSION: "20261217t2"
   };
 
   let cachedData = null;
@@ -2309,6 +2311,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     const trs = document.querySelectorAll('#lpTableContainer table tbody tr');
     if (trs.length !== res.data.length) return;
 
+    const enrichedRows = [];
     res.data.forEach((row, ri) => {
       const codes = new Set();
       bbCodesFrom(iSo >= 0 ? row[H[iSo]] : '', known).forEach(x => codes.add(x));
@@ -2326,13 +2329,15 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
       const oldPcs = parseFloat(row[H[iPcs]]);
       const oldCtns = parseFloat(row[H[iCtns]]);
-      // gao 備援（正式站）：GAO DI 只是「今日起」的計畫，某些 SO 還沒進來，
-      // 所以只補空白、不改原有數字；箱數明顯少於表上時標「~」表示偏低。
       const partial = !!(fillOnly && ctns > 0 && oldCtns > 0 && ctns < oldCtns * 0.9);
+
+      let finalPcs = isNaN(oldPcs) ? 0 : oldPcs;
+      let finalCtns = isNaN(oldCtns) ? 0 : oldCtns;
 
       if (codes.size > 0 && pcs > 0 && (!fillOnly || !(oldPcs > 0))) {
         const isFill = !(oldPcs > 0), isCorr = !isFill && Math.round(oldPcs) !== Math.round(pcs);
-        pcsCell.innerHTML = Math.round(pcs).toLocaleString() + (partial ? '~' : (isFill ? '*' : (isCorr ? '✎' : '')));
+        finalPcs = Math.round(pcs);
+        pcsCell.innerHTML = String(finalPcs);
         pcsCell.style.cssText = `font-size:14px;font-weight:800;color:${(partial || isCorr) ? '#fbbf24' : (isFill ? '#22d3ee' : '#fde047')};`;
         pcsCell.title = partial
           ? `SO 未全部在 GAO DI（${Math.round(ctns)}／${Math.round(oldCtns)} 箱），PCS 偏低`
@@ -2342,28 +2347,21 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       }
       if (ctns > 0 && (!fillOnly || !(oldCtns > 0))) {
         const isFill = !(oldCtns > 0), isCorr = !isFill && Math.round(oldCtns) !== Math.round(ctns);
-        ctnsCell.innerHTML = Math.round(ctns) + (isFill ? '*' : (isCorr ? '✎' : ''));
+        finalCtns = Math.round(ctns);
+        ctnsCell.innerHTML = String(finalCtns);
         ctnsCell.style.cssText = `font-size:14px;font-weight:800;color:${isFill ? '#22d3ee' : (isCorr ? '#fbbf24' : '')};`;
         ctnsCell.title = `Σ 客戶 CTNS（${codes.size} 個 SO）`;
       } else if (ctns <= 0 && codes.size > 0 && nGoh === codes.size) {
+        finalCtns = 0;
         ctnsCell.innerHTML = 'GOH';
         ctnsCell.style.cssText = 'font-size:13px;font-weight:700;color:#666;font-style:italic;';
         ctnsCell.title = '掛衣（GOH），不裝箱，故無 CTNS';
       }
+      enrichedRows.push({ pcs: finalPcs, ctns: finalCtns });
     });
 
-    const box = document.getElementById('lpSummaryBox');
-    if (box && !document.getElementById('bbLpLegend')) {
-      const d = document.createElement('div');
-      d.id = 'bbLpLegend';
-      d.style.cssText = 'display:flex;gap:6px;align-items:center;margin-left:8px;flex-wrap:wrap;font-size:10.5px;';
-      d.innerHTML =
-        '<span style="color:#22d3ee;">* 原空白→已補</span>' +
-        '<span style="color:#fbbf24;">✎ 已更正</span>' +
-        '<span style="color:#fbbf24;">~ SO 未齊全</span>' +
-        '<span style="color:#666;">GOH 掛衣無箱</span>' +
-        '<span style="color:var(--text-muted);">PCS/CTNS ← ' + (fillOnly ? 'GAO DI' : 'GADI→GAReceived') + '</span>';
-      box.appendChild(d);
+    if (typeof updateLpSummaryBox === 'function') {
+      updateLpSummaryBox(res, enrichedRows);
     }
   }
 
@@ -3598,26 +3596,130 @@ function loadMapData() {
     window.google.script.run.withSuccessHandler((res) => { stopLoadingMsg('lpMsgArea', timer); fetchAndUpdateSyncTime('GetLoadingPlan', 'lastLpRefreshedTime'); renderLpDataAge(); const r0 = res || { headers: [], data: [], rowCount: 0 }; renderLoadplanData(r0); bbEnrichLoadplan(r0).catch(e => console.warn('[batchB] LP enrich skipped:', e && e.message)); }).withFailureHandler(e => { stopLoadingMsg('lpMsgArea', timer); document.getElementById('lpMsgArea').textContent="ERROR:"+e.message; }).getLoadplanData();
   }
 
-  // LP：VBA 直寫的 Date/Time 是 Excel 序號（Date=46352、Time=0.375），要轉成人看的格式
+  // LP：日期／時間解析與格式化
+  function lpParseDateKey(v) {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = Number(v);
+    if (isFinite(n) && n > 30000 && n < 60000) {
+      const d = new Date(Math.round((n - 25569) * 86400000));
+      if (!isNaN(d.getTime())) {
+        return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+      }
+    }
+    const m = String(v).trim().match(/(\d{1,2})\/(\d{1,2})/);
+    if (m) {
+      const day = parseInt(m[1], 10), mon = parseInt(m[2], 10);
+      const now = new Date();
+      let yr = now.getFullYear();
+      const cand = new Date(yr, mon - 1, day);
+      if (cand - now > 180 * 86400000) yr--;
+      else if (now - cand > 180 * 86400000) yr++;
+      return yr + '-' + String(mon).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+    }
+    return null;
+  }
+  function lpFmtDateKeyLabel(key) {
+    const p = key.split('-');
+    const d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    const wd = ['日','一','二','三','四','五','六'][d.getDay()];
+    return Number(p[2]) + '/' + Number(p[1]) + wd;
+  }
   function lpExcelDate(v) {
     if (v === '' || v === null || v === undefined) return null;
     const n = Number(v);
-    if (!isFinite(n) || n <= 0 || n > 60000) return null;
-    const d = new Date(Math.round((n - 25569) * 86400000));
-    if (isNaN(d.getTime())) return null;
-    const wd = ['週日','週一','週二','週三','週四','週五','週六'][d.getUTCDay()];
-    return d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + wd;
+    if (isFinite(n) && n > 0 && n <= 60000) {
+      const d = new Date(Math.round((n - 25569) * 86400000));
+      if (!isNaN(d.getTime())) {
+        const wd = ['日','一','二','三','四','五','六'][d.getUTCDay()];
+        return d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + wd;
+      }
+    }
+    const s = String(v).trim();
+    return s ? s.replace(/[週周]/g, '') : null;
   }
   function lpExcelTime(v) {
     if (v === '' || v === null || v === undefined) return null;
-    const n = Number(v);
-    if (!isFinite(n) || n < 0 || n >= 1) return null;
-    const mins = Math.round(n * 1440);
-    return String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
+    const s = String(v).trim();
+    const colon = s.match(/^(\d{1,2}):(\d{2})/);
+    if (colon) return String(parseInt(colon[1], 10)).padStart(2, '0') + colon[2];
+    const n = Number(s);
+    if (!isFinite(n) || n < 0) return null;
+    let mins = 0;
+    if (n < 1) mins = Math.round(n * 1440);
+    else if (n <= 24) mins = Math.round(n * 60);
+    else return String(Math.round(n)).padStart(4, '0');
+    return String(Math.floor(mins / 60)).padStart(2, '0') + String(mins % 60).padStart(2, '0');
+  }
+
+  function updateLpSummaryBox(res, enrichedRows) {
+    const todayEl = document.getElementById('lpTodaySummary');
+    const nextEl = document.getElementById('lpNextDaysSummary');
+    if (!todayEl) return;
+
+    const hdrs = res.headers || [];
+    const dateKey = hdrs.find(h => String(h).trim().toUpperCase() === 'DATE') || hdrs[0];
+    const pcsKey = hdrs.find(h => String(h).trim().toUpperCase() === 'PCS');
+    const ctnsKey = hdrs.find(h => String(h).trim().toUpperCase() === 'CTNS');
+    const cbmKey = hdrs.find(h => String(h).trim().toUpperCase() === 'CBM');
+
+    const byDate = new Map();
+    let lastDk = null;
+    (res.data || []).forEach((row, idx) => {
+      const dk = lpParseDateKey(row[dateKey]) || lastDk;
+      if (dk) lastDk = dk;
+      if (!dk) return;
+      const e = enrichedRows && enrichedRows[idx];
+      const pcs = e ? (Number(e.pcs) || 0) : (pcsKey ? (parseFloat(row[pcsKey]) || 0) : 0);
+      const ctns = e ? (Number(e.ctns) || 0) : (ctnsKey ? (parseFloat(row[ctnsKey]) || 0) : 0);
+      const cbm = cbmKey ? (parseFloat(row[cbmKey]) || 0) : 0;
+      if (!byDate.has(dk)) byDate.set(dk, { pcs: 0, ctns: 0, cbm: 0 });
+      const acc = byDate.get(dk);
+      acc.pcs += pcs;
+      acc.ctns += ctns;
+      acc.cbm += cbm;
+    });
+
+    const now = new Date();
+    const keyOfOffset = off => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + off);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    };
+
+    const todayKey = keyOfOffset(0);
+    const t = byDate.get(todayKey) || { pcs: 0, ctns: 0, cbm: 0 };
+    todayEl.innerHTML =
+      `<span style="font-size:11px; color:var(--accent-cyan); font-weight:800; font-family:'Roboto Mono',monospace;">今日 ${lpFmtDateKeyLabel(todayKey)}</span>` +
+      `<div class="summary-item-compact">PCS:<span style="color:#fde047;">${Math.round(t.pcs)}</span></div>` +
+      `<div class="summary-item-compact">CTN:<span style="color:var(--accent-cyan);">${Math.round(t.ctns)}</span></div>` +
+      `<div class="summary-item-compact">CBM:<span style="color:var(--status-green);">${Math.round(t.cbm)}</span></div>`;
+
+    if (nextEl) {
+      const chips = [];
+      for (let off = 1; off <= 5; off++) {
+        const k = keyOfOffset(off);
+        const v = byDate.get(k);
+        if (!v || (v.pcs <= 0 && v.ctns <= 0 && v.cbm <= 0)) continue;
+        chips.push(
+          `<span style="display:inline-flex; align-items:center; gap:4px; background:rgba(15,23,42,0.65); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:1px 6px;">` +
+          `<b style="color:var(--accent-cyan);">${lpFmtDateKeyLabel(k)}</b>` +
+          `<span style="color:#fde047;">${Math.round(v.pcs)}</span>/` +
+          `<span style="color:#e2e8f0;">${Math.round(v.ctns)}</span>/` +
+          `<span style="color:#4ade80;">${Math.round(v.cbm)}</span>` +
+          `</span>`
+        );
+      }
+      if (chips.length > 0) {
+        nextEl.innerHTML = chips.join('');
+        nextEl.style.display = 'flex';
+      } else {
+        nextEl.innerHTML = '';
+        nextEl.style.display = 'none';
+      }
+    }
   }
 
   function renderLoadplanData(res) {
-    document.getElementById('totLpRows').textContent = res.rowCount || 0;
+    updateLpSummaryBox(res, null);
     let h = `<table class="compact-table"><thead><tr>`; 
     (res.headers || []).forEach(c => { let cln = c ? c.toString().trim().toUpperCase() : ""; if (cln === "SO" || cln === "S/O") return; h += `<th>${c}</th>`; }); 
     h += `</tr></thead><tbody>`;
@@ -3638,7 +3740,8 @@ function loadMapData() {
         let v = i[c] !== undefined ? i[c] : ""; let tdStyle = ""; let displayValue = v;
         if (cln === "DATE") { const s = lpExcelDate(v); if (s) displayValue = s; }
         else if (cln === "TIME") { const s = lpExcelTime(v); if (s) displayValue = s; }
-        if (cln === "CBM" || cln === "CBMO") { let num = parseFloat(v); if (!isNaN(num)) { displayValue = (Math.abs(num - Math.round(num)) < 0.005) ? Math.round(num) : (Math.round(num * 100) / 100); } }
+        else if (cln === "CBM" || cln === "CBMO") { let num = parseFloat(v); if (!isNaN(num)) { displayValue = Math.round(num); } }
+        else if (cln === "PCS" || cln === "CTNS" || cln === "CTNO") { let num = parseFloat(String(v).replace(/,/g, '')); if (!isNaN(num)) { displayValue = String(Math.round(num)); } }
 
         if (cln === "DETAILSIN" || cln === "DETAILSOUT" || cln.includes("DETAILS")) {
           tdStyle += ` max-width: 25vw; min-width: 150px; white-space: normal; word-break: break-word; text-align: left; line-height: 1.1; padding: 2px 4px; font-size: 11px;`;
@@ -3660,7 +3763,7 @@ function loadMapData() {
         }
 
         if (["CTNS", "CTNO", "CBM", "CBMO", "CAT"].includes(cln)) { tdStyle += ` font-size: 14px; font-weight: 700;`; }
-        else if (cln === "TIME") { tdStyle += ` font-size: 11px; color: var(--accent-cyan);`; }
+        else if (cln === "TIME") { tdStyle += ` font-size: 14px; font-weight: 700; font-family: 'Roboto Mono', monospace; color: var(--accent-cyan);`; }
         else if (cln === "PCS") { tdStyle += ` font-size: 14px; font-weight: 700; color: #fde047;`; }
 
         if (c === dateColKey) { if (isFirstRow || isNewDateGroup) { displayValue = `<span style="color: var(--accent-cyan); font-weight: bold;">${displayValue}</span>`; } else { displayValue = `<span style="opacity: 0.2;">${displayValue}</span>`; } }
