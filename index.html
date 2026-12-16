@@ -621,15 +621,15 @@
     </div>
     <div id="mapFilterGroup" class="filter-group-compact" style="display: none; flex-wrap: wrap; margin-bottom: 4px;">
       <button class="filter-btn-compact active" data-filter="ALL" onclick="filterMap('ALL')">ALL</button>
-      <button class="filter-btn-compact" data-filter="01" onclick="filterMap('01')">01</button>
-      <button class="filter-btn-compact" data-filter="02" onclick="filterMap('02')">02</button>
-      <button class="filter-btn-compact" data-filter="03" onclick="filterMap('03')">03</button>
-      <button class="filter-btn-compact" data-filter="04" onclick="filterMap('04')">04</button>
-      <button class="filter-btn-compact" data-filter="05" onclick="filterMap('05')">05</button>
-      <button class="filter-btn-compact" data-filter="06" onclick="filterMap('06')">06</button>
-      <button class="filter-btn-compact" data-filter="07" onclick="filterMap('07')">07</button>
-      <button class="filter-btn-compact" data-filter="08" onclick="filterMap('08')">08</button>
-      <button class="filter-btn-compact" data-filter="09" onclick="filterMap('09')">09</button>
+      <button class="filter-btn-compact active" data-filter="01" onclick="filterMap('01')">01</button>
+      <button class="filter-btn-compact active" data-filter="02" onclick="filterMap('02')">02</button>
+      <button class="filter-btn-compact active" data-filter="03" onclick="filterMap('03')">03</button>
+      <button class="filter-btn-compact active" data-filter="04" onclick="filterMap('04')">04</button>
+      <button class="filter-btn-compact active" data-filter="05" onclick="filterMap('05')">05</button>
+      <button class="filter-btn-compact active" data-filter="06" onclick="filterMap('06')">06</button>
+      <button class="filter-btn-compact active" data-filter="07" onclick="filterMap('07')">07</button>
+      <button class="filter-btn-compact active" data-filter="08" onclick="filterMap('08')">08</button>
+      <button class="filter-btn-compact active" data-filter="09" onclick="filterMap('09')">09</button>
     </div>
     <div id="mapBatchFilterGroup" class="filter-group-compact" style="display: none; flex-wrap: wrap; margin-bottom: 4px;"></div>
     <div class="compact-table-wrapper"><div id="mapTableContainer"></div></div>
@@ -785,7 +785,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t4"
+    APP_VERSION: "20261216t5"
   };
 
   let cachedData = null;
@@ -1951,15 +1951,15 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   }
 
   let bbLastPivotBp = null;
-  const bbPivotBatchFilter = new Set();
+  const bbPivotExcludedBatches = new Set();
 
   function bbTogglePivotBatch(val) {
     if (val === 'ALL') {
-      bbPivotBatchFilter.clear();
-    } else if (bbPivotBatchFilter.has(val)) {
-      bbPivotBatchFilter.delete(val);
+      bbPivotExcludedBatches.clear();
+    } else if (bbPivotExcludedBatches.has(val)) {
+      bbPivotExcludedBatches.delete(val);
     } else {
-      bbPivotBatchFilter.add(val);
+      bbPivotExcludedBatches.add(val);
     }
     if (bbLastPivotBp) bbRenderPivot(bbLastPivotBp);
   }
@@ -1984,15 +1984,16 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         filterGroup.style.flexDirection = 'column';
         filterGroup.style.gap = '4px';
         filterGroup.style.marginBottom = '6px';
-        const hasFilter = bbPivotBatchFilter.size > 0;
+        const hasFilter = bbPivotExcludedBatches.size > 0;
         let fHtml = `<div class="goh-filter-row" style="display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.05);">`;
         fHtml += `<span class="goh-filter-label" style="font-size: 10px; color: var(--accent-cyan); font-family: 'Roboto Mono', monospace; font-weight: bold; display: flex; align-items: center; justify-content: center; min-width: 32px; background: rgba(56, 189, 248, 0.1); border-radius: 4px; padding: 2px 4px;">BAT</span>`;
         fHtml += `<button class="filter-btn-compact ${hasFilter ? '' : 'active'}" data-type="batch" data-val="ALL" onclick="bbTogglePivotBatch('ALL')">ALL</button>`;
         Array.from(batchCountryMap.keys()).sort().forEach(batchCode => {
-          const isActive = bbPivotBatchFilter.has(batchCode) ? 'active' : '';
-          const style = bbPivotBatchFilter.has(batchCode)
+          const isOn = !bbPivotExcludedBatches.has(batchCode);
+          const isActive = isOn ? 'active' : '';
+          const style = isOn
             ? 'color:var(--status-yellow); border-color:var(--status-yellow);'
-            : 'color:var(--status-yellow); border-color:var(--border-light);';
+            : 'color:var(--text-muted); border-color:var(--border-light); opacity:0.55;';
           const ctry = batchCountryMap.get(batchCode) || '';
           const flagHtml = getFlagHtml(ctry);
           const suffix = (flagHtml && ctry && batchCode.startsWith(ctry) && batchCode.length > ctry.length)
@@ -2022,8 +2023,8 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     document.getElementById('orderStatusSummaryBox').style.display = 'flex';
 
     // 3) Filtered rows & yellow TOTAL row (.gao-total-row) sum ONLY filtered BATCHes
-    const list = bbPivotBatchFilter.size > 0
-      ? allList.filter(b => bbPivotBatchFilter.has(String(b.batchCountry || '').trim().toUpperCase()))
+    const list = bbPivotExcludedBatches.size > 0
+      ? allList.filter(b => !bbPivotExcludedBatches.has(String(b.batchCountry || '').trim().toUpperCase()))
       : allList;
 
     const tot = { n: 0 };
@@ -3113,8 +3114,8 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   let globalAlData = [];
   let globalMapGrid = [];
   let globalInventoryPalletMap = new Map();
-  let activeMapBatchFilter = 'ALL';
-  const activeMapFilters = new Set();
+  const excludedMapBatches = new Set();
+  const excludedMapGroups = new Set();
 
   function bbPickAlRows(alRes) {
   const rows = (alRes && Array.isArray(alRes.data)) ? alRes.data : [];
@@ -3222,17 +3223,19 @@ function loadMapData() {
              if (lastValidBatchMem !== "" && lastValidBatchMem !== "-") { batches.add(lastValidBatchMem); }
           });
           
-          let bHtml = `<button class="filter-btn-compact active" data-batch="ALL" onclick="filterMapByBatch('ALL')">ALL BATCH</button>`;
+          excludedMapBatches.clear();
+          let bHtml = `<button class="filter-btn-compact active" data-batch="ALL" onclick="filterMapByBatch('ALL')">ALL</button>`;
           Array.from(batches).sort().forEach(b => {
-             bHtml += `<button class="filter-btn-compact" data-batch="${b}" onclick="filterMapByBatch('${b}')" style="color:var(--status-yellow); border-color:var(--border-light);">${b}</button>`;
+             bHtml += `<button class="filter-btn-compact active" data-batch="${b}" onclick="filterMapByBatch('${b}')" style="color:var(--status-yellow); border-color:var(--status-yellow);">${b}</button>`;
           });
           document.getElementById('mapBatchFilterGroup').innerHTML = bHtml;
 
+          excludedMapGroups.clear();
+          document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.add('active'));
           document.getElementById('mapSummaryBox').style.display = "flex"; 
           document.getElementById('mapFilterGroup').style.display = "flex"; 
           document.getElementById('mapBatchFilterGroup').style.display = "flex"; 
           
-          activeMapBatchFilter = 'ALL';
           renderMapTableCore(); 
         }).withFailureHandler(e => { stopLoadingMsg('mapMsgArea', timer); document.getElementById('mapMsgArea').textContent = "ERROR: " + e.message; }).getMapData();
       }).withFailureHandler(e => { stopLoadingMsg('mapMsgArea', timer); document.getElementById('mapMsgArea').textContent = "ERROR fetching Restock: " + e.message; }).getAlQtyList();
@@ -3240,14 +3243,24 @@ function loadMapData() {
   }
 
   function filterMapByBatch(batch) {
-     activeMapBatchFilter = batch;
+     if (batch === 'ALL') {
+         excludedMapBatches.clear();
+     } else if (excludedMapBatches.has(batch)) {
+         excludedMapBatches.delete(batch);
+     } else {
+         excludedMapBatches.add(batch);
+     }
+     const allOn = excludedMapBatches.size === 0;
      document.querySelectorAll('#mapBatchFilterGroup .filter-btn-compact').forEach(btn => {
-         if (btn.getAttribute('data-batch') === batch) {
-            btn.classList.add('active');
-            btn.style.borderColor = 'var(--status-yellow)';
+         const b = btn.getAttribute('data-batch');
+         if (b === 'ALL') {
+             btn.classList.toggle('active', allOn);
          } else {
-            btn.classList.remove('active');
-            btn.style.borderColor = 'var(--border-light)';
+             const isOn = !excludedMapBatches.has(b);
+             btn.classList.toggle('active', isOn);
+             btn.style.color = isOn ? 'var(--status-yellow)' : 'var(--text-muted)';
+             btn.style.borderColor = isOn ? 'var(--status-yellow)' : 'var(--border-light)';
+             btn.style.opacity = isOn ? '1' : '0.55';
          }
      });
      renderMapTableCore(); 
@@ -3276,7 +3289,7 @@ function loadMapData() {
           if (rawTask !== "") { lastValidTask = rawTask; }
           let task = lastValidTask;
 
-          if (activeMapBatchFilter !== 'ALL' && batch !== activeMapBatchFilter) return;
+          if (excludedMapBatches.has(batch)) return;
 
           let palletKey = Object.keys(item).find(k => String(k).toUpperCase().includes("PALLET") || String(k).toUpperCase().includes("PL"));
           let pallet = palletKey ? String(item[palletKey] || "").trim() : "-";
@@ -3323,10 +3336,10 @@ function loadMapData() {
 
       let msgEl = document.getElementById('mapMsgArea');
       if (msgEl) {
-          if (activeMapBatchFilter === 'ALL') {
+          if (excludedMapBatches.size === 0) {
               msgEl.innerHTML = parsedCount > 0 ? `<span style="color:var(--status-green); font-size: 11px;">聯動補貨座標: ${parsedCount} 筆</span>` : `<span style="color:var(--status-yellow); font-size: 11px;">暫無補貨任務</span>`;
           } else {
-              msgEl.innerHTML = parsedCount > 0 ? `<span style="color:var(--status-yellow); font-size: 11px; font-weight:bold;">[${activeMapBatchFilter}] 專屬任務: ${parsedCount} 筆</span>` : `<span style="color:var(--text-muted); font-size: 11px;">該 BATCH 暫無補貨任務</span>`;
+              msgEl.innerHTML = parsedCount > 0 ? `<span style="color:var(--status-yellow); font-size: 11px; font-weight:bold;">篩選後補貨座標: ${parsedCount} 筆 (已排除 ${excludedMapBatches.size} 批)</span>` : `<span style="color:var(--text-muted); font-size: 11px;">已篩選條件下暫無補貨任務</span>`;
           }
           msgEl.style.display = 'block';
       }
@@ -3417,27 +3430,25 @@ function loadMapData() {
       const cells = document.querySelectorAll('.map-table-transposed [data-gcol]');
       cells.forEach(c => {
           const g = c.getAttribute('data-gcol');
-          if (activeMapFilters.size === 0) { c.style.display = ''; }
-          else { c.style.display = activeMapFilters.has(g) ? '' : 'none'; }
+          c.style.display = excludedMapGroups.has(g) ? 'none' : '';
       });
   }
 
   function filterMap(group) {
       const allBtn = document.querySelector('#mapFilterGroup .filter-btn-compact[data-filter="ALL"]');
       if (group === 'ALL') { 
-          activeMapFilters.clear(); 
-          document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.remove('active')); 
-          allBtn.classList.add('active'); 
+          excludedMapGroups.clear(); 
+          document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.add('active')); 
       } else { 
           const targetBtn = document.querySelector(`#mapFilterGroup .filter-btn-compact[data-filter="${group}"]`); 
-          if (activeMapFilters.has(group)) { 
-              activeMapFilters.delete(group); 
-              targetBtn.classList.remove('active'); 
-          } else { 
-              activeMapFilters.add(group); 
+          if (excludedMapGroups.has(group)) { 
+              excludedMapGroups.delete(group); 
               targetBtn.classList.add('active'); 
+          } else { 
+              excludedMapGroups.add(group); 
+              targetBtn.classList.remove('active'); 
           } 
-          if (activeMapFilters.size === 0) { allBtn.classList.add('active'); } 
+          if (excludedMapGroups.size === 0) { allBtn.classList.add('active'); } 
           else { allBtn.classList.remove('active'); } 
       }
       applyMapRowGroupFilter();
