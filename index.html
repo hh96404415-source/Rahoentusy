@@ -801,7 +801,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t6"
+    APP_VERSION: "20261216t7"
   };
 
   let cachedData = null;
@@ -1971,7 +1971,14 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
   function bbTogglePivotBatch(val) {
     if (val === 'ALL') {
-      bbPivotExcludedBatches.clear();
+      if (bbPivotExcludedBatches.size === 0 && bbLastPivotBp) {
+        bbLastPivotBp.buckets.forEach(b => {
+          const batch = String(b.batchCountry || '').trim().toUpperCase();
+          if (batch && batch !== '-') bbPivotExcludedBatches.add(batch);
+        });
+      } else {
+        bbPivotExcludedBatches.clear();
+      }
     } else if (bbPivotExcludedBatches.has(val)) {
       bbPivotExcludedBatches.delete(val);
     } else {
@@ -2004,7 +2011,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         let fHtml = `<div class="goh-filter-row" style="display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.05);">`;
         fHtml += `<span class="goh-filter-label" style="font-size: 10px; color: var(--accent-cyan); font-family: 'Roboto Mono', monospace; font-weight: bold; display: flex; align-items: center; justify-content: center; min-width: 32px; background: rgba(56, 189, 248, 0.1); border-radius: 4px; padding: 2px 4px;">BAT</span>`;
         fHtml += `<button class="filter-btn-compact ${hasFilter ? '' : 'active'}" data-type="batch" data-val="ALL" onclick="bbTogglePivotBatch('ALL')">ALL</button>`;
-        Array.from(batchCountryMap.keys()).sort().forEach(batchCode => {
+        Array.from(batchCountryMap.keys()).forEach(batchCode => {
           const isOn = !bbPivotExcludedBatches.has(batchCode);
           const isActive = isOn ? 'active' : '';
           const style = isOn
@@ -3254,7 +3261,14 @@ function loadMapData() {
 
   function filterMapByBatch(batch) {
      if (batch === 'ALL') {
-         excludedMapBatches.clear();
+         if (excludedMapBatches.size === 0) {
+             document.querySelectorAll('#mapBatchFilterGroup .filter-btn-compact').forEach(btn => {
+                 const b = btn.getAttribute('data-batch');
+                 if (b && b !== 'ALL') excludedMapBatches.add(b);
+             });
+         } else {
+             excludedMapBatches.clear();
+         }
      } else if (excludedMapBatches.has(batch)) {
          excludedMapBatches.delete(batch);
      } else {
@@ -3510,8 +3524,13 @@ function loadMapData() {
   function filterMap(group) {
       const allBtn = document.querySelector('#mapFilterGroup .filter-btn-compact[data-filter="ALL"]');
       if (group === 'ALL') { 
-          excludedMapGroups.clear(); 
-          document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.add('active')); 
+          if (excludedMapGroups.size === 0) {
+              ['01','02','03','04','05','06','07','08','09'].forEach(g => excludedMapGroups.add(g));
+              document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.remove('active'));
+          } else {
+              excludedMapGroups.clear(); 
+              document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.add('active')); 
+          }
       } else { 
           const targetBtn = document.querySelector(`#mapFilterGroup .filter-btn-compact[data-filter="${group}"]`); 
           if (excludedMapGroups.has(group)) { 
