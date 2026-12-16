@@ -235,6 +235,9 @@
 
     .compact-table.map-table td.map-zero { color: rgba(255, 255, 255, 0.15) !important; font-weight: normal !important; }
     .compact-table.map-table td.map-normal { color: #f8fafc !important; font-weight: 900 !important; }
+    .compact-table.map-table td.map-loose { color: #fbbf24 !important; font-weight: 800 !important; opacity: 0.78; }
+    .compact-table.map-table td.map-disabled { background: rgba(2, 6, 23, 0.55) !important; color: transparent !important; pointer-events: none; cursor: default !important; }
+    .map-empty-badge { font-size: 9.5px; font-weight: 800; margin-left: 2px; font-family: 'Roboto Mono', monospace; }
 
     .compact-table.map-table td.map-restock-target { 
       background-color: rgba(56, 189, 248, 0.25) !important; 
@@ -610,13 +613,26 @@
   <div id="mapView" class="view-section" style="display: none;">
     <div id="mapMsgArea" class="message"></div>
     <div class="summary-box-compact" id="mapSummaryBox" style="display: none;">
-      <div class="summary-item-compact">EMPTY:<span id="mapTotEmpty">0</span></div>
-      <div class="summary-item-compact">OCCUPY:<span id="mapTotOccupy" style="color:var(--status-yellow);">0</span></div>
-      <div class="summary-item-compact">USED:<span id="mapTotUsed" style="color:var(--status-green);">0</span></div>
+      <div id="mapEmptySummaryTrigger" onclick="showMapEmptyModal()" style="display:flex; align-items:center; gap:8px; cursor:pointer;" title="點擊查看 1-9 街 L2/L3 空位明細">
+        <div class="summary-item-compact">L2空:<span id="mapTotEmptyL2" style="color:var(--accent-cyan);">0</span></div>
+        <div class="summary-item-compact">L3空:<span id="mapTotEmptyL3" style="color:var(--status-yellow);">0</span></div>
+        <div class="summary-item-compact">空位:<span id="mapTotEmptyAll" style="color:var(--status-green);">0</span></div>
+        <i class="ph ph-table" style="font-size:13px; color:var(--accent-cyan); opacity:0.85;"></i>
+      </div>
       <div style="margin-left: auto; display:flex; align-items:center; gap:4px;">
         <button id="toggleMapPalletBtn" class="icon-btn" style="min-width: 24px; height:24px; font-size:12px; border-color:var(--border-light);" onclick="toggleMapPalletView()" title="切換顯示棧板數"><i class="ph ph-package"></i></button>
         <span id="lastMapRefreshedTime" style="font-size: 10px; color: var(--text-muted); font-family:'Roboto Mono';">--:--</span>
         <button class="icon-btn" style="min-width: 24px; height:24px;" onclick="forceRefreshData()"><i class="ph ph-arrows-clockwise" style="font-size:12px;"></i></button>
+      </div>
+    </div>
+    <div id="mapEmptyModal" onclick="if(event.target===this)this.style.display='none'" style="display:none; position:fixed; inset:0; background:rgba(2,6,23,0.78); z-index:9999; align-items:center; justify-content:center; padding:12px;">
+      <div style="background:#0f172a; border:1px solid var(--accent-cyan); border-radius:10px; width:100%; max-width:420px; padding:12px; box-shadow:0 12px 32px rgba(0,0,0,0.6);">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid rgba(148,163,184,0.2);">
+          <div style="font-size:13px; font-weight:800; color:#f8fafc;">1–9 街 L2 / L3 完全空位明細</div>
+          <button onclick="document.getElementById('mapEmptyModal').style.display='none'" style="background:none; border:none; color:var(--text-muted); font-size:16px; cursor:pointer; padding:2px 6px;">✕</button>
+        </div>
+        <div id="mapEmptyModalBody"></div>
+        <div style="margin-top:8px; font-size:10px; color:var(--text-muted); text-align:right;">規則：05 街限 31 柱、09 街限 36 柱；已排除散箱(S)</div>
       </div>
     </div>
     <div id="mapFilterGroup" class="filter-group-compact" style="display: none; flex-wrap: wrap; margin-bottom: 4px;">
@@ -785,7 +801,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t5"
+    APP_VERSION: "20261216t6"
   };
 
   let cachedData = null;
@@ -3114,6 +3130,9 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   let globalAlData = [];
   let globalMapGrid = [];
   let globalInventoryPalletMap = new Map();
+  const globalInventoryAnySet = new Set();
+  const MAP_MAX_COL = { 1:39, 2:39, 3:39, 4:39, 5:31, 6:39, 7:39, 8:39, 9:36 };
+  let lastMapEmptyStats = null;
   const excludedMapBatches = new Set();
   const excludedMapGroups = new Set();
 
@@ -3156,25 +3175,16 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 function loadMapData() {
     let timer = startLoadingMsg('mapMsgArea', 'MAP LAYOUT');
 
-    window.google.script.run.withSuccessHandler((res) => {
-      if (res && res.data) {
-         const emptyItem = res.data.find(i => String(i["TITLE"]||"").trim().toLowerCase() === "empty/1014");
-         const occupyItem = res.data.find(i => String(i["TITLE"]||"").trim().toLowerCase() === "occupy");
-         const usedItem = res.data.find(i => String(i["TITLE"]||"").trim().toLowerCase() === "used");
-         if(document.getElementById('mapTotEmpty')) document.getElementById('mapTotEmpty').textContent = emptyItem ? emptyItem["DATA"] : 0;
-         if(document.getElementById('mapTotOccupy')) document.getElementById('mapTotOccupy').textContent = occupyItem ? occupyItem["DATA"] : 0;
-         if(document.getElementById('mapTotUsed')) document.getElementById('mapTotUsed').textContent = usedItem ? usedItem["DATA"] : 0;
-      }
-    }).getDbData();
-
     window.google.script.run.withSuccessHandler((invRes) => {
       globalInventoryPalletMap.clear();
+      globalInventoryAnySet.clear();
       window.bayLookup.clear();
 
       (invRes || []).forEach(item => {
           let loc = (item.LOCATION_ID || "").toString().trim().toUpperCase();
           let pallet = (item["Pallet ID"] || "").toString().trim();
           if (loc && loc !== "-") {
+              globalInventoryAnySet.add(loc);
               if (loc.length >= 9) {
                   let g = parseInt(loc.substring(0,2), 10);
                   let b = loc.substring(2,4);
@@ -3266,7 +3276,60 @@ function loadMapData() {
      renderMapTableCore(); 
   }
 
+  function computeAndRenderMapEmptyStats() {
+      const rows = [];
+      let totL2 = 0, totL3 = 0, totCap = 0;
+      for (let g = 1; g <= 9; g++) {
+          const gStr = String(g).padStart(2, '0');
+          const maxCol = MAP_MAX_COL[g] || 39;
+          let l2 = 0, l3 = 0;
+          for (let col = 1; col <= maxCol; col++) {
+              const bayStr = window.getBayFor(gStr, col);
+              const loc2 = `${gStr}${bayStr}${String(col).padStart(3, '0')}02`;
+              const loc3 = `${gStr}${bayStr}${String(col).padStart(3, '0')}03`;
+              if (!globalInventoryAnySet.has(loc2)) l2++;
+              if (!globalInventoryAnySet.has(loc3)) l3++;
+          }
+          const cap = maxCol * 2;
+          const sum = l2 + l3;
+          totL2 += l2; totL3 += l3; totCap += cap;
+          rows.push({ gStr, maxCol, l2, l3, sum, cap, occPct: cap > 0 ? Math.round(((cap - sum) / cap) * 100) : 0 });
+
+          const btn = document.querySelector(`#mapFilterGroup .filter-btn-compact[data-filter="${gStr}"]`);
+          if (btn) {
+              const color = sum >= 20 ? '#4ade80' : (sum > 0 ? '#fbbf24' : '#f87171');
+              btn.innerHTML = `${gStr}<span class="map-empty-badge" style="color:${color};">(${sum})</span>`;
+          }
+      }
+      const totAll = totL2 + totL3;
+      const elL2 = document.getElementById('mapTotEmptyL2');
+      const elL3 = document.getElementById('mapTotEmptyL3');
+      const elAll = document.getElementById('mapTotEmptyAll');
+      if (elL2) elL2.textContent = totL2;
+      if (elL3) elL3.textContent = totL3;
+      if (elAll) elAll.textContent = totAll;
+
+      lastMapEmptyStats = { rows, totL2, totL3, totAll, totCap, occPct: totCap > 0 ? Math.round(((totCap - totAll) / totCap) * 100) : 0 };
+  }
+
+  function showMapEmptyModal() {
+      const modal = document.getElementById('mapEmptyModal');
+      const body = document.getElementById('mapEmptyModalBody');
+      if (!modal || !body || !lastMapEmptyStats) return;
+      const s = lastMapEmptyStats;
+      let h = `<table class="compact-table" style="width:100%; font-size:12px;"><thead><tr><th>街</th><th>柱位</th><th>L2空</th><th>L3空</th><th>空位合計</th><th>佔用率</th></tr></thead><tbody>`;
+      s.rows.forEach(r => {
+          const color = r.sum >= 20 ? '#4ade80' : (r.sum > 0 ? '#fbbf24' : '#f87171');
+          h += `<tr><td style="font-weight:800;">${r.gStr}</td><td style="color:var(--text-muted);">${r.maxCol}</td><td>${r.l2}</td><td>${r.l3}</td><td style="font-weight:900; color:${color};">${r.sum}</td><td style="color:var(--text-muted);">${r.occPct}%</td></tr>`;
+      });
+      h += `<tr class="gao-total-row"><td>合計</td><td>${s.totCap / 2}</td><td>${s.totL2}</td><td>${s.totL3}</td><td style="color:#4ade80; font-weight:900;">${s.totAll}</td><td>${s.occPct}%</td></tr>`;
+      h += `</tbody></table>`;
+      body.innerHTML = h;
+      modal.style.display = 'flex';
+  }
+
   function renderMapTableCore() {
+      computeAndRenderMapEmptyStats();
       const restockLocs = new Map();
       let parsedCount = 0;
       let lastValidLoc = "";
@@ -3379,6 +3442,11 @@ function loadMapData() {
             const col = B;
             const lvl = parseInt(l, 10);
             const gNum = parseInt(g, 10);
+            const maxCol = MAP_MAX_COL[gNum] || 39;
+            if (col > maxCol) {
+              h += `<td class="map-disabled${l === lo[0] ? ' gcol-first' : ''}" data-gcol="${g}"></td>`;
+              return;
+            }
             const targetKey = `${gNum}-${col}-${lvl}`;
             const isRestockTarget = restockLocs.has(targetKey);
 
@@ -3395,10 +3463,15 @@ function loadMapData() {
             const bayStr = window.getBayFor(g, col);
             const originalLoc = `${String(gNum).padStart(2, '0')}${bayStr}${String(col).padStart(3, '0')}${String(lvl).padStart(2, '0')}`;
             const invPalletCount = globalInventoryPalletMap.has(originalLoc) ? globalInventoryPalletMap.get(originalLoc).size : 0;
+            const hasAnyInv = globalInventoryAnySet.has(originalLoc);
 
             let valStr, cellClass;
             if (invPalletCount === 0) {
-              valStr = "."; cellClass = isRestockTarget ? "map-restock-target" : "map-zero";
+              if (hasAnyInv) {
+                valStr = "S"; cellClass = isRestockTarget ? "map-restock-target" : "map-loose";
+              } else {
+                valStr = "."; cellClass = isRestockTarget ? "map-restock-target" : "map-zero";
+              }
             } else {
               valStr = invPalletCount.toString(); cellClass = isRestockTarget ? "map-restock-target" : "map-normal";
             }
