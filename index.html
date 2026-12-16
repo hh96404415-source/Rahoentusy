@@ -801,7 +801,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261216t7"
+    APP_VERSION: "20261217t1"
   };
 
   let cachedData = null;
@@ -2096,11 +2096,9 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
             `<b style="color:var(--accent-yellow);">${b.n}</b> 單</span>` +
             `<span style="margin-left:auto;font-size:11px;color:var(--text-muted);">來源 report_query（OD 明細）</span></div>`;
 
-    h += `<table class="compact-table"><thead><tr>`;
-    BB_OD_VIEW.forEach(v => h += `<th>${v.label}</th>`);
-    h += `</tr></thead><tbody>`;
+    let bodyHtml = '';
     b.rows.forEach(r => {
-      h += `<tr>`;
+      bodyHtml += `<tr>`;
       BB_OD_VIEW.forEach(v => {
         const raw = get(r, v.k);
         if (v.k === 'status') {
@@ -2108,20 +2106,22 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
           let cls = '';
           if (/ALLOC/i.test(s)) cls = 'text-green';
           else if (/PROGRESS/i.test(s)) cls = 'text-yellow';
-          h += `<td class="${cls}">${s}</td>`;
+          bodyHtml += `<td class="${cls}">${s}</td>`;
         } else if (v.k === 'orderId') {
-          h += `<td style="font-family:'Roboto Mono',monospace;font-weight:700;">${raw == null ? '' : raw}</td>`;
+          bodyHtml += `<td style="font-family:'Roboto Mono',monospace;font-weight:700;">${raw == null ? '' : raw}</td>`;
         } else {
           const n = bbNum(raw);
           tot[v.k] += n;
-          h += `<td>${n ? Math.round(n) : ''}</td>`;
+          bodyHtml += `<td>${n ? Math.round(n) : ''}</td>`;
         }
       });
-      h += `</tr>`;
+      bodyHtml += `</tr>`;
     });
-    h += `<tr class="gao-total-row"><td>合計</td><td>${b.n} 單</td>`;
+    h += `<table class="compact-table"><thead><tr>`;
+    BB_OD_VIEW.forEach(v => h += `<th>${v.label}</th>`);
+    h += `</tr><tr class="gao-total-row"><td>合計</td><td>${b.n} 單</td>`;
     BB_OD_VIEW.slice(2).forEach(v => h += `<td>${bbNumCell(v.k, tot[v.k])}</td>`);
-    h += `</tr></tbody></table>`;
+    h += `</tr></thead><tbody>${bodyHtml}</tbody></table>`;
 
     const box = document.getElementById('orderStatusTableContainer');
     box.innerHTML = h;
