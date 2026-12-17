@@ -13,9 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
   
-  <script src="https://unpkg.com/@phosphor-icons/web"></script>
-  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 
   <style>
     :root {
@@ -41,15 +39,7 @@
       -webkit-text-size-adjust: 100%;
       font-family: 'Roboto Condensed', system-ui, sans-serif;
       background: linear-gradient(-45deg, #0f172a, #1e293b, #090e17, #131c2f);
-      background-size: 400% 400%;
-      animation: gradientBG 15s ease infinite;
       color: var(--text-main);
-    }
-
-    @keyframes gradientBG {
-      0% { background-position: 0% 50%; }
-      50% { background-position: 100% 50%; }
-      100% { background-position: 0% 50%; }
     }
 
     
@@ -117,6 +107,10 @@
       color: var(--text-main); font-size: 13px; font-weight: 700; cursor: pointer;
     }
     .sheet-tile i { font-size: 26px; color: var(--accent-cyan); }
+
+    @media (min-width: 1024px) {
+      .container, .tab-bar, .more-sheet-panel { max-width: min(96vw, 1400px); }
+    }
 
     .search-box { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: nowrap; }
     
@@ -819,11 +813,29 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261217t7"
+    APP_VERSION: "20261217t8"
   };
 
-  let cachedData = null;
-  let fetchPromise = null; 
+  const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
+  let cachedData = {};
+  let nodeStamps = {};
+  let nodePromises = {};
+  let stampsPromise = null;
+
+  const TAB_NODES = {
+    search: ['inventory', '_stamps'],
+    list: ['restock', '_stamps'],
+    orderStatus: ['report_query', '_stamps'],
+    gao: ['gao', '_stamps'],
+    rec: ['rec', 'uph_full', '_stamps'],
+    map: ['inventory', 'restock', '_stamps'],
+    lp: ['loadplan', 'gao', 'gadi', 'gareceived', 'rec', '_stamps'],
+    uph: ['uph_full', '_stamps'],
+    goh: ['inventory', '_stamps'],
+    st: ['inventory', '_stamps'],
+    ar: ['inventory', '_stamps']
+  };
+  const SYNCED_AT_NODES = { rec: 1, gao: 1, uph_full: 1 };
 
   window.bayLookup = new Map();
   window.getBayFor = function(grp, col) {
@@ -888,41 +900,109 @@
     if (el) el.style.display = 'none';
   }
   function retryCacheFetch() {
-    cachedData = null;
-    fetchPromise = null;
     hideNetErrorBanner();
     if (typeof currentTab !== 'undefined' && currentTab && typeof forceRefreshData === 'function') {
       forceRefreshData();
     } else {
-      fetchCache().catch(e => console.error("Cache retry failed", e));
+      fetchNodes(['_stamps', 'auth'], true).catch(e => console.error("Cache retry failed", e));
     }
   }
 
-  async function fetchCache() {
-    if (cachedData) return cachedData;
-    if (fetchPromise) return fetchPromise; 
-    
-    fetchPromise = (async () => {
+  function getStampForNode(key, stamps) {
+    if (!stamps || typeof stamps !== 'object') return null;
+    switch (key) {
+      case 'inventory': return stamps.inventory || stamps.Inventory || null;
+      case 'loadplan': return stamps.loadplan || stamps.LP || null;
+      case 'orderStatus': return stamps.orderstatus || stamps.orderStatus || stamps.order_status || null;
+      default: return stamps[key] || null;
+    }
+  }
+
+  async function fetchStamps(force = false) {
+    if (!force && cachedData._stamps) return cachedData._stamps;
+    if (stampsPromise) return stampsPromise;
+    stampsPromise = (async () => {
       try {
-        // 防快取：Firebase RTDB 的 REST 回應會被瀏覽器/CDN 快取住，
-        // 導致「重新整理後還是舊資料」。每次加時間戳 + no-store 強制拿最新。
-        const _fbUrl = window.EDGE_CONFIG.FIREBASE_URL;
-        const _bustUrl = _fbUrl + (_fbUrl.indexOf('?') >= 0 ? '&' : '?') + '_ts=' + Date.now();
-        const response = await fetch(_bustUrl, { cache: 'no-store' });
-        if (!response.ok) throw new Error("Firebase fetch failed (HTTP " + response.status + ")");
-        const rawData = await response.json();
-        cachedData = decodeFirebaseKeys(rawData) || {};
+        const res = await fetch(`${FIREBASE_BASE}/_stamps.json?_ts=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error("Firebase _stamps fetch failed (HTTP " + res.status + ")");
+        const raw = await res.json();
+        cachedData._stamps = decodeFirebaseKeys(raw) || {};
         hideNetErrorBanner();
-        return cachedData;
+        return cachedData._stamps;
       } catch (error) {
-        console.error("Cache load error:", error);
+        console.error("Stamps load error:", error);
         showNetErrorBanner("資料連線異常：" + (error && error.message ? error.message : "無法載入資料") + "，請按重試。");
         throw error;
       } finally {
-        fetchPromise = null;
+        stampsPromise = null;
       }
     })();
-    return fetchPromise;
+    return stampsPromise;
+  }
+
+  async function fetchNodeSyncedAt(key) {
+    try {
+      const res = await fetch(`${FIREBASE_BASE}/${encodeURIComponent(key)}/syncedAt.json?_ts=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const val = await res.json();
+      return (val !== null && val !== undefined) ? String(val) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function fetchNodes(keys, force = false) {
+    const uniq = Array.from(new Set(keys || [])).filter(Boolean);
+    const needStamps = uniq.includes('_stamps') || (force && uniq.some(k => k !== 'auth'));
+    let stamps = cachedData._stamps || null;
+    if (needStamps) {
+      stamps = await fetchStamps(force);
+    }
+
+    const targets = uniq.filter(k => k !== '_stamps');
+    await Promise.all(targets.map(async (key) => {
+      const hasVal = Object.prototype.hasOwnProperty.call(cachedData, key) && cachedData[key] !== undefined;
+      if (!force && hasVal) return;
+
+      const latestStamp = getStampForNode(key, stamps);
+      if (force && hasVal) {
+        if (latestStamp && nodeStamps[key] && latestStamp === nodeStamps[key]) {
+          return;
+        }
+        if (!latestStamp && SYNCED_AT_NODES[key] && nodeStamps[key]) {
+          const remoteSynced = await fetchNodeSyncedAt(key);
+          if (remoteSynced && remoteSynced === nodeStamps[key]) {
+            return;
+          }
+        }
+      }
+
+      if (!nodePromises[key]) {
+        nodePromises[key] = (async () => {
+          try {
+            const url = `${FIREBASE_BASE}/${encodeURIComponent(key)}.json?_ts=${Date.now()}`;
+            const response = await fetch(url, { cache: 'no-store' });
+            if (!response.ok) throw new Error(`Firebase ${key} fetch failed (HTTP ${response.status})`);
+            const rawData = await response.json();
+            const decoded = decodeFirebaseKeys(rawData);
+            cachedData[key] = decoded;
+            const recordedStamp = latestStamp || (decoded && typeof decoded === 'object' && decoded.syncedAt ? String(decoded.syncedAt) : null);
+            if (recordedStamp) nodeStamps[key] = recordedStamp;
+            hideNetErrorBanner();
+            return decoded;
+          } catch (error) {
+            console.error(`Node ${key} load error:`, error);
+            showNetErrorBanner("資料連線異常：" + (error && error.message ? error.message : "無法載入資料") + "，請按重試。");
+            throw error;
+          } finally {
+            delete nodePromises[key];
+          }
+        })();
+      }
+      await nodePromises[key];
+    }));
+
+    return cachedData;
   }
 
   class GasMockRunner {
@@ -932,7 +1012,7 @@
     _handleResult(promise) { promise.then(res => { if (this.successHandler) this.successHandler(res); }).catch(err => { if (this.failureHandler) this.failureHandler(err); else console.error("GAS Mock Error:", err); }); }
 
     verifyPinCode(pin) {
-      this._handleResult(fetchCache().then(data => {
+      this._handleResult(fetchNodes(['auth']).then(data => {
         let authList = []; let authHeaders = [];
         if (Array.isArray(data.auth)) { authList = data.auth.filter(u => u !== null); authHeaders = ["REC", "DI", "LP", "GOH", "ST", "UPH", "補貨", "MAP", "訂單", "查詢", "AR"]; } 
         else if (data.auth && data.auth.users) { authList = (data.auth.users || []).filter(u => u !== null); authHeaders = data.auth.headers || ["REC", "DI", "LP", "GOH", "ST", "UPH", "補貨", "MAP", "訂單", "查詢", "AR"]; }
@@ -963,7 +1043,7 @@
     }
 
     searchLocation(loc) {
-      this._handleResult(fetchCache().then(data => {
+      this._handleResult(fetchNodes(['inventory', '_stamps']).then(data => {
         const inventory = bbInvRows(data.inventory);
         const targetLoc = String(loc).trim().toUpperCase();
         const resultData = inventory.filter(item => String(item.LOCATION_ID || "").toUpperCase() === targetLoc).sort((a, b) => String(a.TAG_ID || "").toUpperCase().localeCompare(String(b.TAG_ID || "").toUpperCase()));
@@ -978,7 +1058,7 @@
     }
 
     searchSupplierSku(sku) {
-      this._handleResult(fetchCache().then(data => {
+      this._handleResult(fetchNodes(['inventory', '_stamps']).then(data => {
         const inventory = bbInvRows(data.inventory);
         const targetSku = String(sku).trim().toUpperCase();
         const resultData = inventory.filter(item => String(item.SUPPLIER_SKU_ID || "").toUpperCase() === targetSku);
@@ -993,9 +1073,9 @@
     }
 
     getAlQtyList() { 
-      this._handleResult(fetchCache().then(d => { 
-        let r = d.alQty || {}; 
-        let listData = (r.data || []).filter(i => i !== null);
+      this._handleResult(fetchNodes(['restock', '_stamps']).then(d => { 
+        const picked = bbAlPickRows(d);
+        const listData = (picked.data || []).filter(i => i !== null).map(r => bbAlNormalize(r));
         let locsSet = new Set();
         let plSet = new Set();
         let totalQty = 0;
@@ -1012,7 +1092,7 @@
         });
 
         return { 
-          columns: r.columns || [], 
+          columns: picked.headers || [], 
           data: listData, 
           locsCount: locsSet.size, 
           plCount: plSet.size, 
@@ -1021,14 +1101,14 @@
       })); 
     }
 
-    getGaoData() { this._handleResult(fetchCache().then(d => { let r = d.gao || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getRecData() { this._handleResult(fetchCache().then(d => { let r = d.rec || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getDbData() { this._handleResult(fetchCache().then(d => { let r = d.db || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getOrderStatusData() { this._handleResult(fetchCache().then(d => { let r = d.orderStatus || {}; return { headers: r.headers||[], totals: r.totals||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getMapData() { this._handleResult(fetchCache().then(d => { let r = d.map || {}; return { grid: (r.grid||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getLoadplanData() { this._handleResult(fetchCache().then(d => { const r = bbNodeShape(d && d.loadplan, BB_HDR_TOKENS.loadplan) || { headers: [], data: [] }; const rows = (r.data || []).filter(i => i !== null); return { headers: r.headers || [], data: rows, rowCount: rows.length }; })); }
-    getUphData() { this._handleResult(fetchCache().then(d => { let r = d.uph_full || d.uph || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
-    getAllInventoryData() { this._handleResult(fetchCache().then(d => bbInvRows(d.inventory))); }
+    getGaoData() { this._handleResult(fetchNodes(['gao', '_stamps']).then(d => { let r = d.gao || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
+    getRecData() { this._handleResult(fetchNodes(['rec', 'uph_full', '_stamps']).then(d => { let r = d.rec || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
+    getDbData() { this._handleResult(fetchNodes(['_stamps']).then(() => ({ headers: [], data: [], rowCount: 0 }))); }
+    getOrderStatusData() { this._handleResult(fetchNodes(['orderStatus', '_stamps']).then(d => { let r = d.orderStatus || {}; return { headers: r.headers||[], totals: r.totals||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
+    getMapData() { this._handleResult(fetchNodes(['_stamps']).then(() => ({ grid: [], rowCount: 0 }))); }
+    getLoadplanData() { this._handleResult(fetchNodes(['loadplan', 'gareceived', 'gadi', '_stamps']).then(d => { const r = bbNodeShape(d && d.loadplan, BB_HDR_TOKENS.loadplan) || { headers: [], data: [] }; const rows = (r.data || []).filter(i => i !== null); return { headers: r.headers || [], data: rows, rowCount: rows.length }; })); }
+    getUphData() { this._handleResult(fetchNodes(['uph_full', '_stamps']).then(d => { let r = d.uph_full || {}; return { headers: r.headers||[], data: (r.data||[]).filter(i=>i!==null), rowCount: r.rowCount||0 }; })); }
+    getAllInventoryData() { this._handleResult(fetchNodes(['inventory', '_stamps']).then(d => bbInvRows(d.inventory))); }
 
     saveAuditRecord(payload) {
       this._handleResult(
@@ -1058,17 +1138,33 @@
     }
   });
 
-  fetchCache().catch(e => console.error("Cache preload failed", e));
+  fetchNodes(['_stamps', 'auth']).catch(e => console.error("Auth/stamps preload failed", e));
 </script>
 
 <script>
+  const _loadedScripts = {};
+  function loadScriptOnce(url) {
+    if (_loadedScripts[url]) return _loadedScripts[url];
+    _loadedScripts[url] = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = url;
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => { delete _loadedScripts[url]; reject(new Error('Failed to load ' + url)); };
+      document.head.appendChild(s);
+    });
+    return _loadedScripts[url];
+  }
+  const HTML5_QRCODE_URL = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
+  const QRCODE_JS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+
   let apiQueue = Promise.resolve();
 
-  function showSystemQrCode() {
+  async function showSystemQrCode() {
     const overlay = document.getElementById('qrModalOverlay');
     const container = document.getElementById('sysQrCodeContainer');
     overlay.style.display = 'flex';
-    container.innerHTML = '';
+    container.innerHTML = '<div style="padding:40px;color:var(--text-muted);font-size:12px;">載入 QR 模組中...</div>';
 
     // 防快取：QR 指向的網址帶版本號，掃碼進來就是新版本，
     // 不會因為瀏覽器/CDN 快取而看到舊的 index.html。
@@ -1082,7 +1178,13 @@
       verEl.style.display = ver ? 'block' : 'none';
     }
 
-    new QRCode(container, { text: targetUrl, width: 180, height: 180, colorDark : "#000000", colorLight : "#ffffff", correctLevel : QRCode.CorrectLevel.M });
+    try {
+      if (typeof QRCode === 'undefined') await loadScriptOnce(QRCODE_JS_URL);
+      container.innerHTML = '';
+      new QRCode(container, { text: targetUrl, width: 180, height: 180, colorDark : "#000000", colorLight : "#ffffff", correctLevel : QRCode.CorrectLevel.M });
+    } catch (e) {
+      container.innerHTML = '<div style="padding:20px;color:var(--status-red);font-size:12px;">QR 模組載入失敗</div>';
+    }
   }
 
   function closeSystemQrCode(e) {
@@ -1246,9 +1348,17 @@
   let gohHtml5QrCode = null;
   let activeGohSearchKeyword = "";
 
-  function startStLocationScanner() {
+  async function startStLocationScanner() {
     const r = document.getElementById('stReader'); const btn = document.getElementById('stopStScanLocBtn');
     r.style.display = 'block'; btn.style.display = 'block';
+    try {
+      if (typeof Html5Qrcode === 'undefined') await loadScriptOnce(HTML5_QRCODE_URL);
+    } catch (e) {
+      const msg = document.getElementById('stMsgArea');
+      if (msg) msg.textContent = "SCANNER LIB LOAD ERROR: " + (e.message || e);
+      stopStLocationScanner();
+      return;
+    }
     if (!stHtml5QrCode) stHtml5QrCode = new Html5Qrcode("stReader"); 
     
     stHtml5QrCode.start(
@@ -1274,9 +1384,17 @@
     else hide();
   }
 
-  function startGohScanner() {
+  async function startGohScanner() {
     const r = document.getElementById('gohReader'); const btn = document.getElementById('stopGohScanLocBtn');
     r.style.display = 'block'; btn.style.display = 'block';
+    try {
+      if (typeof Html5Qrcode === 'undefined') await loadScriptOnce(HTML5_QRCODE_URL);
+    } catch (e) {
+      const msg = document.getElementById('gohMsgArea');
+      if (msg) msg.textContent = "SCANNER LIB LOAD ERROR: " + (e.message || e);
+      stopGohScanner();
+      return;
+    }
     if (!gohHtml5QrCode) gohHtml5QrCode = new Html5Qrcode("gohReader"); 
     
     gohHtml5QrCode.start(
@@ -1520,10 +1638,13 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     else if (tab === 'st') loadStDataList();
   }
 
-  function forceRefreshData() {
-    cachedData = null;
-    fetchPromise = null;
-    
+  async function forceRefreshData() {
+    const nodes = TAB_NODES[currentTab] || ['_stamps'];
+    try {
+      await fetchNodes(nodes, true);
+    } catch (e) {
+      return;
+    }
     if (currentTab === 'search') { 
         if (searchInput.value) fetchData(); 
     }
@@ -1695,7 +1816,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
   function loadAlList() {
     let loadTimer = startLoadingMsg('listMsgArea', 'LIST');
-    fetchCache().then((d) => {
+    fetchNodes(['restock', '_stamps']).then((d) => {
       stopLoadingMsg('listMsgArea', loadTimer);
       fetchAndUpdateSyncTime('UpInventory', 'lastRefreshedTime');
 
@@ -2179,7 +2300,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
   async function loadOrderStatusRq() {
     let d = null;
-    try { d = await fetchCache(); } catch (e) { d = null; }
+    try { d = await fetchNodes(['report_query', '_stamps']); } catch (e) { d = null; }
     const rq = bbNodeShape(d && d.report_query, BB_HDR_TOKENS.report_query);
     if (!rq || !Array.isArray(rq.data) || rq.data.length === 0) return false;
     fetchAndUpdateSyncTime('GetUpODStatus', 'lastOrderStatusRefreshedTime');
@@ -2358,7 +2479,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
   async function bbBuildSoIndex() {
     let d = null;
-    try { d = await fetchCache(); } catch (e) { return null; }
+    try { d = await fetchNodes(['gao', 'gadi', 'gareceived', 'rec', '_stamps']); } catch (e) { return null; }
     const gaoIdx = bbBuildSoIndexFromGao(d);
     if (gaoIdx) { bbAttachMetaToSoIndex(gaoIdx, d); return gaoIdx; }
 
@@ -2781,15 +2902,6 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         stopLoadingMsg('recMsgArea', timer); 
         document.getElementById('recMsgArea').textContent="ERROR:"+e.message; 
     }).getRecData();
-    
-    window.google.script.run.withSuccessHandler((dbRes) => {
-      if (dbRes && dbRes.data) {
-        const updItem = dbRes.data.find(i => String(i["TITLE"]||"").trim().toUpperCase() === "UPD");
-        if (updItem && document.getElementById('totRecUpd') && !window.__recUpdFromUph) {
-          document.getElementById('totRecUpd').textContent = updItem["DATA"];
-        }
-      }
-    }).getDbData();
 
     window.google.script.run.withSuccessHandler((uphRes) => {
         updateSharedPredValue(uphRes);
@@ -3106,7 +3218,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       if(document.getElementById('recTableContainer')) document.getElementById('recTableContainer').innerHTML = h;
   }
 
-  function openRecQrModal(idx) {
+  async function openRecQrModal(idx) {
       if (idx < 0 || idx >= globalRecListForQr.length) return;
       currentRecQrIdx = idx;
       const item = globalRecListForQr[idx];
@@ -3117,11 +3229,11 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       // 防快取：顯示這筆資料的快照時間，並標示是否已偏舊
       var tEl = document.getElementById('recQrModalTime');
       if (tEl) {
-          var tsVal = (cachedData && cachedData.timestamp) ? Number(cachedData.timestamp) : null;
-          if (tsVal && isFinite(tsVal)) {
-              var dObj = new Date(tsVal);
+          var dObj = bbNodeStamp('rec');
+          if (dObj && !isNaN(dObj.getTime())) {
+              var tsVal = dObj.getTime();
               var hhmm = ('0' + dObj.getHours()).slice(-2) + ':' + ('0' + dObj.getMinutes()).slice(-2);
-              var ageMin = Math.round((Date.now() - tsVal) / 60000);
+              var ageMin = Math.max(0, Math.round((Date.now() - tsVal) / 60000));
               tEl.textContent = '資料時間 ' + hhmm + (ageMin >= 3 ? '（' + ageMin + ' 分鐘前，可重新整理）' : '（最新）');
               tEl.style.color = ageMin >= 10 ? '#f87171' : (ageMin >= 3 ? '#fbbf24' : '#64748b');
           } else {
@@ -3134,10 +3246,16 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       document.getElementById('recQrModalOverlay').style.display = 'flex';
       
       const container = document.getElementById('recQrCodeContainer');
-      container.innerHTML = '';
+      container.innerHTML = '<div style="padding:40px;color:var(--text-muted);font-size:12px;">載入 QR 模組中...</div>';
       
       let targetText = item.recid || item.so || "NO_DATA";
-      new QRCode(container, { text: targetText, width: 180, height: 180, colorDark : "#000000", colorLight : "#ffffff", correctLevel : QRCode.CorrectLevel.M });
+      try {
+        if (typeof QRCode === 'undefined') await loadScriptOnce(QRCODE_JS_URL);
+        container.innerHTML = '';
+        new QRCode(container, { text: targetText, width: 180, height: 180, colorDark : "#000000", colorLight : "#ffffff", correctLevel : QRCode.CorrectLevel.M });
+      } catch (e) {
+        container.innerHTML = '<div style="padding:20px;color:var(--status-red);font-size:12px;">QR 模組載入失敗</div>';
+      }
   }
   
   function closeRecQrModal(e) {
@@ -3245,7 +3363,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     listContainer.innerHTML = '';
     
     try {
-      const items = JSON.parse(decodeURIComponent(encodedPallets));
+      const items = Array.isArray(encodedPallets) ? encodedPallets : JSON.parse(decodeURIComponent(encodedPallets));
       if (!items || items.length === 0) {
         listContainer.innerHTML = '<div style="color:var(--status-yellow); text-align:center; font-size:11px; padding: 6px;">無棧板資料 (No Pallet Data)</div>';
         return;
@@ -3315,15 +3433,15 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     let newRawLoc = `${newGrpStr}${newBayStr}${newColStr}${newLvlStr}`;
     let newDisplayLoc = `${newGrpStr}-${newBayStr}-${newColStr}-${newLvlStr}`;
     
-    let encodedData = encodeURIComponent(JSON.stringify([]));
+    let palletList = [];
     if (window.restockLocsCache) {
       let targetKey = `${grp}-${col}-${lvl}`;
       if (window.restockLocsCache.has(targetKey)) {
-        encodedData = encodeURIComponent(JSON.stringify(window.restockLocsCache.get(targetKey)));
+        palletList = window.restockLocsCache.get(targetKey);
       }
     }
     
-    showPalletModal(newDisplayLoc, newRawLoc, encodedData, rawLoc);
+    showPalletModal(newDisplayLoc, newRawLoc, palletList, rawLoc);
   }
 
   function closePalletModal(e) {
@@ -3429,41 +3547,33 @@ function loadMapData() {
             }
         });
 
-        window.google.script.run.withSuccessHandler((res) => {
-          stopLoadingMsg('mapMsgArea', timer); 
-          fetchAndUpdateSyncTime('UpInventory', 'lastMapRefreshedTime');
-          
-          globalMapGrid = res && res.grid ? res.grid : [];
-          if (!globalMapGrid || globalMapGrid.length === 0) { 
-            let msgEl = document.getElementById('mapMsgArea');
-            if (msgEl) msgEl.textContent = "NO MAP DATA FOUND"; 
-            return; 
-          }
+        stopLoadingMsg('mapMsgArea', timer); 
+        fetchAndUpdateSyncTime('UpInventory', 'lastMapRefreshedTime');
 
-          const batches = new Set();
-          let lastValidBatchMem = "";
-          globalAlData.forEach(item => {
-             let batchKey = Object.keys(item).find(k => String(k).toUpperCase() === "BATCH");
-             let rawBatch = batchKey ? String(item[batchKey] || "").trim().toUpperCase() : "";
-             if (rawBatch !== "") { lastValidBatchMem = rawBatch; }
-             if (lastValidBatchMem !== "" && lastValidBatchMem !== "-") { batches.add(lastValidBatchMem); }
-          });
-          
-          excludedMapBatches.clear();
-          let bHtml = `<button class="filter-btn-compact active" data-batch="ALL" onclick="filterMapByBatch('ALL')">ALL</button>`;
-          Array.from(batches).sort().forEach(b => {
-             bHtml += `<button class="filter-btn-compact active" data-batch="${b}" onclick="filterMapByBatch('${b}')" style="color:var(--status-yellow); border-color:var(--status-yellow);">${b}</button>`;
-          });
-          document.getElementById('mapBatchFilterGroup').innerHTML = bHtml;
+        const batches = new Set();
+        let lastValidBatchMem = "";
+        globalAlData.forEach(item => {
+           let batchKey = Object.keys(item).find(k => String(k).toUpperCase() === "BATCH");
+           let rawBatch = batchKey ? String(item[batchKey] || "").trim().toUpperCase() : "";
+           if (rawBatch !== "") { lastValidBatchMem = rawBatch; }
+           if (lastValidBatchMem !== "" && lastValidBatchMem !== "-") { batches.add(lastValidBatchMem); }
+        });
+        
+        excludedMapBatches.clear();
+        let bHtml = `<button class="filter-btn-compact active" data-batch="ALL" onclick="filterMapByBatch('ALL')">ALL</button>`;
+        Array.from(batches).sort().forEach(b => {
+           bHtml += `<button class="filter-btn-compact active" data-batch="${b}" onclick="filterMapByBatch('${b}')" style="color:var(--status-yellow); border-color:var(--status-yellow);">${b}</button>`;
+        });
+        document.getElementById('mapBatchFilterGroup').innerHTML = bHtml;
 
-          excludedMapGroups.clear();
-          document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.add('active'));
-          document.getElementById('mapSummaryBox').style.display = "flex"; 
-          document.getElementById('mapFilterGroup').style.display = "flex"; 
-          document.getElementById('mapBatchFilterGroup').style.display = "flex"; 
-          
-          renderMapTableCore(); 
-        }).withFailureHandler(e => { stopLoadingMsg('mapMsgArea', timer); document.getElementById('mapMsgArea').textContent = "ERROR: " + e.message; }).getMapData();
+        excludedMapGroups.clear();
+        document.querySelectorAll('#mapFilterGroup .filter-btn-compact').forEach(btn => btn.classList.add('active'));
+        document.getElementById('mapSummaryBox').style.display = "flex"; 
+        document.getElementById('mapFilterGroup').style.display = "flex"; 
+        document.getElementById('mapBatchFilterGroup').style.display = "flex"; 
+        
+        computeAndRenderMapEmptyStats();
+        renderMapTableCore(); 
       }).withFailureHandler(e => { stopLoadingMsg('mapMsgArea', timer); document.getElementById('mapMsgArea').textContent = "ERROR fetching Restock: " + e.message; }).getAlQtyList();
     }).withFailureHandler(e => { stopLoadingMsg('mapMsgArea', timer); document.getElementById('mapMsgArea').textContent = "ERROR fetching Inventory: " + e.message; }).getAllInventoryData();
   }
@@ -3552,7 +3662,6 @@ function loadMapData() {
   }
 
   function renderMapTableCore() {
-      computeAndRenderMapEmptyStats();
       const restockLocs = new Map();
       let parsedCount = 0;
       let lastValidLoc = "";
@@ -3631,22 +3740,6 @@ function loadMapData() {
       }
 
       let h = `<table class="compact-table map-table map-table-transposed">`;
-      
-      const headerCols = [];
-      globalMapGrid[0].forEach((cell, cIdx) => { if (cIdx >= 2) headerCols.push(parseInt(String(cell).trim(), 10)); });
-      const valueBy = {};
-      for (let rIdx = 1; rIdx < globalMapGrid.length; rIdx++) {
-        const row = globalMapGrid[rIdx];
-        const G = String(row[0]).trim();
-        const L = String(row[1]).trim();
-        if (!valueBy[G]) valueBy[G] = {};
-        valueBy[G][L] = {};
-        for (let cIdx = 2; cIdx < row.length; cIdx++) {
-          const C = headerCols[cIdx - 2];
-          valueBy[G][L][C] = String(row[cIdx]).trim();
-        }
-      }
-
       const groups = ['09','08','07','06','05','04','03','02','01'];
       const levelOrder = g => (parseInt(g, 10) % 2 === 0 ? ['1','2','3'] : ['3','2','1']);
 
@@ -3706,20 +3799,31 @@ function loadMapData() {
               innerHTML += `<span class="cell-pallet" style="color:rgba(255,255,255,0.1); text-shadow:none;">.</span>`;
             }
 
-            const palletArr = isRestockTarget ? window.restockLocsCache.get(targetKey) : [];
-            const encodedData = encodeURIComponent(JSON.stringify(palletArr));
             const displayLoc = `${String(gNum).padStart(2, '0')}-${bayStr}-${String(col).padStart(3, '0')}-${String(lvl).padStart(2, '0')}`;
-            const clickAttr = `onclick="showPalletModal('${displayLoc}', '${originalLoc}', '${encodedData}')" style="cursor: pointer;" title="點擊查看庫位明細"`;
+            const dataAttr = `data-rkey="${targetKey}" data-dloc="${displayLoc}" data-oloc="${originalLoc}" style="cursor: pointer;" title="點擊查看庫位明細"`;
 
-            h += `<td class="${cellClass}${l === lo[0] ? ' gcol-first' : ''}" data-gcol="${g}" ${clickAttr}>${innerHTML}</td>`;
+            h += `<td class="${cellClass}${l === lo[0] ? ' gcol-first' : ''}" data-gcol="${g}" ${dataAttr}>${innerHTML}</td>`;
           });
         });
         h += `</tr>`;
       }
       h += `</tbody></table>`;
 
-      document.getElementById('mapTableContainer').innerHTML = h; 
-      applyMapRowGroupFilter(); 
+      const mapBox = document.getElementById('mapTableContainer');
+      mapBox.innerHTML = h;
+      if (!mapBox.dataset.delegated) {
+        mapBox.dataset.delegated = '1';
+        mapBox.addEventListener('click', (ev) => {
+          const td = ev.target && ev.target.closest ? ev.target.closest('td[data-oloc]') : null;
+          if (!td || !mapBox.contains(td)) return;
+          const rkey = td.getAttribute('data-rkey') || '';
+          const dloc = td.getAttribute('data-dloc') || '';
+          const oloc = td.getAttribute('data-oloc') || '';
+          const palletArr = (window.restockLocsCache && window.restockLocsCache.get(rkey)) || [];
+          showPalletModal(dloc, oloc, palletArr);
+        });
+      }
+      applyMapRowGroupFilter();
   }
 
   function applyMapRowGroupFilter() {
@@ -3768,26 +3872,10 @@ function loadMapData() {
         if (m) ts = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
       }
     } catch (e) { }
-    if (!ts) ts = (typeof cachedData !== 'undefined' && cachedData && cachedData.timestamp) ? Number(cachedData.timestamp) : null;
     if (!ts || isNaN(ts)) {
-      // 新架構沒有 timestamp 節點 → 退回讀 Excel 寫在 db 的 LoadingPlan 狀態（例：18:00 consolidated 26）
-      let st = '';
-      try {
-        const db = (typeof cachedData !== 'undefined' && cachedData) ? cachedData.db : null;
-        if (db && Array.isArray(db.data)) {
-          const it = db.data.find(r => String(r['TITLE'] || '').trim() === 'GetLoadingPlan');
-          if (it) st = String(it['DATA'] || '').trim();
-        }
-      } catch (e) { }
-      if (st) {
-        el.textContent = 'LP ' + st;
-        el.style.color = '#94a3b8'; el.style.background = 'rgba(148,163,184,.14)';
-        el.title = 'Excel 的 LoadingPlan 最後狀態（非精確時間）';
-      } else {
-        el.textContent = '資料 --:--';
-        el.style.color = '#64748b'; el.style.background = 'rgba(100,116,139,.14)';
-        el.title = 'LP 由 Loading Plan 每 60 分鐘更新一次';
-      }
+      el.textContent = '資料 --:--';
+      el.style.color = '#64748b'; el.style.background = 'rgba(100,116,139,.14)';
+      el.title = 'LP 由 Loading Plan 每 60 分鐘更新一次';
       return;
     }
     const d = new Date(ts);
@@ -4150,8 +4238,6 @@ function loadMapData() {
       html += `</div>`;
 
       filterGroup.innerHTML = html;
-      
-      if (plFiltersChanged) renderGohTable();
   }
 
   function toggleGohFilter(type, val) {
@@ -4573,11 +4659,19 @@ function loadMapData() {
   let arHtml5QrCode = null;
   let arIsFrozen = false;
 
-  function startARCamera() {
+  async function startARCamera() {
       document.getElementById('arStartScreen').style.display = 'none';
       document.getElementById('arAppContainer').style.display = 'block';
       document.getElementById('arSnapshotView').style.display = 'none';
       document.getElementById('arReader').style.display = 'block';
+
+      try {
+          if (typeof Html5Qrcode === 'undefined') await loadScriptOnce(HTML5_QRCODE_URL);
+      } catch (err) {
+          document.getElementById('arMsgArea').textContent = "掃碼模組載入失敗：" + err;
+          document.getElementById('arMsgArea').style.color = "var(--status-red)";
+          return;
+      }
 
       if (!arHtml5QrCode) {
           arHtml5QrCode = new Html5Qrcode("arReader");
