@@ -497,6 +497,13 @@
   </div>
 </div>
 
+<div id="netErrBanner" style="display:none; position:fixed; top:8px; left:50%; transform:translateX(-50%); width:calc(100% - 16px); max-width:780px; z-index:10050; background:rgba(127,29,29,0.96); border:1px solid #f87171; border-radius:10px; padding:8px 12px; color:#fecaca; font-size:12px; box-shadow:0 8px 24px rgba(0,0,0,0.55); align-items:center; gap:8px;">
+  <i class="ph ph-warning-circle" style="font-size:18px; color:#fca5a5; flex-shrink:0;"></i>
+  <span id="netErrMsg" style="flex:1; line-height:1.35;">資料載入失敗，請檢查網路連線。</span>
+  <button type="button" onclick="retryCacheFetch()" style="background:#ef4444; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer; flex-shrink:0;">重試</button>
+  <button type="button" onclick="hideNetErrorBanner()" style="background:none; border:none; color:#fecaca; font-size:15px; cursor:pointer; padding:0 4px; flex-shrink:0;" title="關閉">✕</button>
+</div>
+
 <div class="container" id="mainContainer" style="display: none;">
   
   <div class="sys-header">
@@ -812,7 +819,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261217t6"
+    APP_VERSION: "20261217t7"
   };
 
   let cachedData = null;
@@ -870,6 +877,27 @@
     return obj;
   }
 
+  function showNetErrorBanner(msg) {
+    const el = document.getElementById('netErrBanner');
+    const txt = document.getElementById('netErrMsg');
+    if (txt) txt.textContent = msg || '資料載入失敗，請檢查網路連線。';
+    if (el) el.style.display = 'flex';
+  }
+  function hideNetErrorBanner() {
+    const el = document.getElementById('netErrBanner');
+    if (el) el.style.display = 'none';
+  }
+  function retryCacheFetch() {
+    cachedData = null;
+    fetchPromise = null;
+    hideNetErrorBanner();
+    if (typeof currentTab !== 'undefined' && currentTab && typeof forceRefreshData === 'function') {
+      forceRefreshData();
+    } else {
+      fetchCache().catch(e => console.error("Cache retry failed", e));
+    }
+  }
+
   async function fetchCache() {
     if (cachedData) return cachedData;
     if (fetchPromise) return fetchPromise; 
@@ -881,13 +909,15 @@
         const _fbUrl = window.EDGE_CONFIG.FIREBASE_URL;
         const _bustUrl = _fbUrl + (_fbUrl.indexOf('?') >= 0 ? '&' : '?') + '_ts=' + Date.now();
         const response = await fetch(_bustUrl, { cache: 'no-store' });
-        if (!response.ok) throw new Error("Firebase fetch failed");
+        if (!response.ok) throw new Error("Firebase fetch failed (HTTP " + response.status + ")");
         const rawData = await response.json();
         cachedData = decodeFirebaseKeys(rawData) || {};
+        hideNetErrorBanner();
         return cachedData;
       } catch (error) {
         console.error("Cache load error:", error);
-        return {};
+        showNetErrorBanner("資料連線異常：" + (error && error.message ? error.message : "無法載入資料") + "，請按重試。");
+        throw error;
       } finally {
         fetchPromise = null;
       }
@@ -1239,8 +1269,9 @@
 
   function stopStLocationScanner() {
     const r = document.getElementById('stReader'); const btn = document.getElementById('stopStScanLocBtn');
-    if (stHtml5QrCode && stHtml5QrCode.isScanning) stHtml5QrCode.stop().then(()=>{r.style.display='none';btn.style.display='none';});
-    else { r.style.display='none'; btn.style.display='none'; }
+    const hide = () => { if (r) r.style.display='none'; if (btn) btn.style.display='none'; };
+    if (stHtml5QrCode && stHtml5QrCode.isScanning) stHtml5QrCode.stop().then(hide).catch(hide);
+    else hide();
   }
 
   function startGohScanner() {
@@ -1266,8 +1297,9 @@
 
   function stopGohScanner() {
     const r = document.getElementById('gohReader'); const btn = document.getElementById('stopGohScanLocBtn');
-    if (gohHtml5QrCode && gohHtml5QrCode.isScanning) gohHtml5QrCode.stop().then(()=>{r.style.display='none';btn.style.display='none';});
-    else { r.style.display='none'; btn.style.display='none'; }
+    const hide = () => { if (r) r.style.display='none'; if (btn) btn.style.display='none'; };
+    if (gohHtml5QrCode && gohHtml5QrCode.isScanning) gohHtml5QrCode.stop().then(hide).catch(hide);
+    else hide();
   }
 
   const COUNTRY_FLAG_CODES = { "RUS": "ru", "USA": "us", "JPN": "jp", "CAN": "ca", "MEX": "mx", "AUS": "au", "KOR": "kr", "MAC": "mo", "TWN": "tw", "CHN": "cn", "HKG": "hk", "IDN": "id", "BRA": "br", "THA": "th", "KWT": "kw", "ARE": "ae", "SAU": "sa", "BHR": "bh", "SGP": "sg", "MYS": "my", "QAT": "qa", "KHM": "kh", "UZB": "uz", "PAK": "pk", "VNM": "vn", "PHL": "ph", "ISR": "il", "SUR": "sr", "GTM": "gt", "ARM": "am", "IND": "in", "KAZ": "kz", "MMR": "mm", "UKR": "ua", "ITA": "it", "ZAF": "za", "PRY": "py", "EGY": "eg", "LBN": "lb", "CHL": "cl", "VEN": "ve", "MUS": "mu", "URY": "uy", "COL": "co" };
@@ -1456,6 +1488,12 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   function switchTab(tab) {
     if (currentTab === 'ar' && tab !== 'ar') {
         stopARCamera(); 
+    }
+    if (currentTab === 'st' && tab !== 'st') {
+        stopStLocationScanner();
+    }
+    if (currentTab === 'goh' && tab !== 'goh') {
+        stopGohScanner();
     }
     currentTab = tab;
     document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
@@ -2150,7 +2188,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   }
 
   /* ---------- B-2：LP 補 PCS / CTNS ---------- */
-  function bbExpandCode(code, yearHint) {
+  function bbExpandCode(code, prefixHints) {
     const out = new Set();
     const t = String(code == null ? '' : code).toUpperCase().replace(/GAO-/g, '').trim();
     let m;
@@ -2167,21 +2205,35 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       out.add(m[1] + m[2] + bbPad4(m[3]) + (m[4] || ''));
       return out;
     }
+    let prefixes;
+    if (Array.isArray(prefixHints) && prefixHints.length) {
+      prefixes = prefixHints;
+    } else if (typeof prefixHints === 'string' && prefixHints) {
+      prefixes = [/^(SS|FW)\d{2}$/.test(prefixHints) ? prefixHints : ('SS' + prefixHints)];
+    } else {
+      prefixes = ['SS27'];
+    }
     if ((m = t.match(/^(\d{3,4})([A-Z])-([A-Z])$/))) {
-      for (let c = m[2].charCodeAt(0); c <= m[3].charCodeAt(0); c++)
-        out.add('SS' + yearHint + bbPad4(m[1]) + String.fromCharCode(c));
+      for (let p = 0; p < prefixes.length; p++) {
+        for (let c = m[2].charCodeAt(0); c <= m[3].charCodeAt(0); c++)
+          out.add(prefixes[p] + bbPad4(m[1]) + String.fromCharCode(c));
+      }
       return out;
     }
-    // 不帶 SS 前綴、後綴 3 個字母以上（例如 483ABC → SS270483A/B/C）
+    // 不帶季別前綴、後綴 2 個字母以上（例如 483ABC → <pfx>0483A/B/C）
     if ((m = t.match(/^(\d{3,4})([A-Z]{2,})$/))) {
-      for (let i = 0; i < m[2].length; i++) out.add('SS' + yearHint + bbPad4(m[1]) + m[2][i]);
+      for (let p = 0; p < prefixes.length; p++) {
+        for (let i = 0; i < m[2].length; i++) out.add(prefixes[p] + bbPad4(m[1]) + m[2][i]);
+      }
       return out;
     }
     if ((m = t.match(/^(\d{3,4})([A-Z]{1,2})?$/))) {
-      const base = 'SS' + yearHint + bbPad4(m[1]);
-      if (!m[2]) out.add(base);
-      else if (m[2].length === 1) out.add(base + m[2]);
-      else for (let i = 0; i < m[2].length; i++) out.add(base + m[2][i]);
+      for (let p = 0; p < prefixes.length; p++) {
+        const base = prefixes[p] + bbPad4(m[1]);
+        if (!m[2]) out.add(base);
+        else if (m[2].length === 1) out.add(base + m[2]);
+        else for (let i = 0; i < m[2].length; i++) out.add(base + m[2][i]);
+      }
     }
     return out;
   }
@@ -2193,6 +2245,15 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   function bbCodesFrom(text, known) {
     const out = new Set();
     if (!text) return out;
+    const pfxCounts = {};
+    if (known && typeof known.forEach === 'function') {
+      known.forEach(k => {
+        const pm = String(k).match(/^(SS|FW)\d{2}/);
+        if (pm) pfxCounts[pm[0]] = (pfxCounts[pm[0]] || 0) + 1;
+      });
+    }
+    const dynPrefixes = Object.keys(pfxCounts).sort((a, b) => pfxCounts[b] - pfxCounts[a]);
+    const prefixes = dynPrefixes.length ? dynPrefixes : ['SS27'];
     const raw = String(text).split(/[\s,;/()_]+/).map(s => s.trim().replace(/'/g, '')).filter(s => s.length);
     for (let i = 0; i < raw.length; i++) {
       const t = raw[i];
@@ -2200,7 +2261,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       const nxt = (i + 1 < raw.length ? raw[i + 1] : '').toLowerCase();
       if (/^\d{2,5}(pcs|ctns?|cbm)$/i.test(t)) continue;
       if (/^\d{2,5}$/.test(t) && BB_UNITS[nxt]) continue;
-      bbExpandCode(t, '27').forEach(c => { if (known.has(c)) out.add(c); });
+      bbExpandCode(t, prefixes).forEach(c => { if (known.has(c)) out.add(c); });
     }
     return out;
   }
@@ -2433,8 +2494,8 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         dinCell.onclick = () => showLpDetailModal(ri);
       }
 
-      const oldPcs = parseFloat(row[H[iPcs]]);
-      const oldCtns = parseFloat(row[H[iCtns]]);
+      const oldPcs = parseFloat(String(row[H[iPcs]] == null ? '' : row[H[iPcs]]).replace(/,/g, ''));
+      const oldCtns = parseFloat(String(row[H[iCtns]] == null ? '' : row[H[iCtns]]).replace(/,/g, ''));
       const partial = !!(fillOnly && ctns > 0 && oldCtns > 0 && ctns < oldCtns * 0.9);
 
       let finalPcs = isNaN(oldPcs) ? 0 : oldPcs;
@@ -2597,7 +2658,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   }
 
   function applyGaoFilterVisibility() {
-    const rows = document.querySelectorAll('.gao-data-row'); const totalRows = document.querySelectorAll('.gao-total-row');
+    const rows = document.querySelectorAll('#gaoTableContainer .gao-data-row'); const totalRows = document.querySelectorAll('#gaoTableContainer .gao-total-row');
     if (activeGaoFilters.size === 0) { rows.forEach(r => r.style.display = ''); totalRows.forEach(r => r.style.display = ''); } else { rows.forEach(r => { let isVisible = false; if (activeGaoFilters.has('GOH') && r.classList.contains('cat-goh')) isVisible = true; if (activeGaoFilters.has('FTW') && r.classList.contains('cat-ftw')) isVisible = true; if (activeGaoFilters.has('ACC') && r.classList.contains('cat-acc')) isVisible = true; if (activeGaoFilters.has('BDW') && r.classList.contains('cat-bdw')) isVisible = true; if (activeGaoFilters.has('OTH') && r.classList.contains('cat-oth')) isVisible = true; r.style.display = isVisible ? '' : 'none'; }); totalRows.forEach(r => r.style.display = 'none'); }
   }
 
@@ -3819,9 +3880,10 @@ function loadMapData() {
       if (dk) lastDk = dk;
       if (!dk) return;
       const e = enrichedRows && enrichedRows[idx];
-      const pcs = e ? (Number(e.pcs) || 0) : (pcsKey ? (parseFloat(row[pcsKey]) || 0) : 0);
-      const ctns = e ? (Number(e.ctns) || 0) : (ctnsKey ? (parseFloat(row[ctnsKey]) || 0) : 0);
-      const cbm = cbmKey ? (parseFloat(row[cbmKey]) || 0) : 0;
+      const _lpNum = v => parseFloat(String(v == null ? '' : v).replace(/,/g, '')) || 0;
+      const pcs = e ? (Number(e.pcs) || 0) : (pcsKey ? _lpNum(row[pcsKey]) : 0);
+      const ctns = e ? (Number(e.ctns) || 0) : (ctnsKey ? _lpNum(row[ctnsKey]) : 0);
+      const cbm = cbmKey ? _lpNum(row[cbmKey]) : 0;
       if (!byDate.has(dk)) byDate.set(dk, { pcs: 0, ctns: 0, cbm: 0 });
       const acc = byDate.get(dk);
       acc.pcs += pcs;
