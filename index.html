@@ -813,7 +813,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261217t8"
+    APP_VERSION: "20261217t9"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -2477,23 +2477,45 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     });
   }
 
+  function bbMergeGaReceivedToSoIndex(idx, d) {
+    if (!idx || !d) return false;
+    const gr = bbNodeShape(d.gareceived, BB_HDR_TOKENS.gareceived);
+    if (!gr || !Array.isArray(gr.data) || !gr.data.length) return false;
+    const grh = gr.headers || [];
+    const rSo = bbPickIdx(grh, ['Order number', 'SO']);
+    if (rSo < 0) return false;
+    const rCtns = bbPickIdx(grh, ['Expected Qty(No. of Ctns)', 'Expected Qty(No. of CTN)', 'CTNS', 'No.-of-Ctns']);
+    const rCbm = bbPickIdx(grh, ['Volume CBM', 'Volume (CBM)', 'CBM']);
+    const rPcs = bbPickIdx(grh, ['Expected Qty(No. of PCS)', 'PCS']);
+    gr.data.forEach(r => {
+      const so = bbNormSo(r[grh[rSo]]); if (!so) return;
+      const e = bbIdxEnt(idx, so);
+      const c = bbReadNum(rCtns >= 0 ? r[grh[rCtns]] : 0);
+      e.rc += c.n; if (c.goh) e.goh++;
+      e.rb += bbReadNum(rCbm >= 0 ? r[grh[rCbm]] : 0).n;
+      e.rp += bbReadNum(rPcs >= 0 ? r[grh[rPcs]] : 0).n;
+    });
+    return true;
+  }
+
   async function bbBuildSoIndex() {
     let d = null;
     try { d = await fetchNodes(['gao', 'gadi', 'gareceived', 'rec', '_stamps']); } catch (e) { return null; }
     const gaoIdx = bbBuildSoIndexFromGao(d);
-    if (gaoIdx) { bbAttachMetaToSoIndex(gaoIdx, d); return gaoIdx; }
+    if (gaoIdx) {
+      bbMergeGaReceivedToSoIndex(gaoIdx, d);
+      bbAttachMetaToSoIndex(gaoIdx, d);
+      return gaoIdx;
+    }
 
     const gadi = bbNodeShape(d && d.gadi, BB_HDR_TOKENS.gadi);
-    const gr = bbNodeShape(d && d.gareceived, BB_HDR_TOKENS.gareceived);
-    if (!gadi || !gr || !Array.isArray(gadi.data) || !Array.isArray(gr.data)) return null;
+    if (!gadi || !Array.isArray(gadi.data)) return null;
 
-    const gh = gadi.headers || [], grh = gr.headers || [];
+    const gh = gadi.headers || [];
     const idx = new Map();
     const gSo = bbPickIdx(gh, ['S/O#', 'SO', 'S/O']), gCtns = bbPickIdx(gh, ['No.-of-Ctns', 'CTNS']),
           gCbm = bbPickIdx(gh, ['CBM']), gPcs = bbPickIdx(gh, ['PCS']);
-    const rSo = bbPickIdx(grh, ['Order number', 'SO']), rCtns = bbPickIdx(grh, ['Expected Qty(No. of Ctns)', 'Expected Qty(No. of CTN)', 'CTNS', 'No.-of-Ctns']),
-          rCbm = bbPickIdx(grh, ['Volume CBM', 'Volume (CBM)', 'CBM']), rPcs = bbPickIdx(grh, ['Expected Qty(No. of PCS)', 'PCS']);
-    if (gSo < 0 || rSo < 0) return null;
+    if (gSo < 0) return null;
 
     gadi.data.forEach(r => {
       const so = bbNormSo(r[gh[gSo]]); if (!so) return;
@@ -2503,14 +2525,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       e.gb += bbReadNum(gCbm >= 0 ? r[gh[gCbm]] : 0).n;
       e.gp += bbReadNum(gPcs >= 0 ? r[gh[gPcs]] : 0).n;
     });
-    gr.data.forEach(r => {
-      const so = bbNormSo(r[grh[rSo]]); if (!so) return;
-      const e = bbIdxEnt(idx, so);
-      const c = bbReadNum(rCtns >= 0 ? r[grh[rCtns]] : 0);
-      e.rc += c.n;
-      e.rb += bbReadNum(rCbm >= 0 ? r[grh[rCbm]] : 0).n;
-      e.rp += bbReadNum(rPcs >= 0 ? r[grh[rPcs]] : 0).n;
-    });
+    if (!bbMergeGaReceivedToSoIndex(idx, d) && !idx.size) return null;
     bbAttachMetaToSoIndex(idx, d);
     return idx;
   }
