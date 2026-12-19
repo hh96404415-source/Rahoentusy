@@ -813,7 +813,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261217t9"
+    APP_VERSION: "20261219t1"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -2139,12 +2139,16 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
   let bbLastPivotBp = null;
   const bbPivotExcludedBatches = new Set();
 
+  function bbPivotBatchKey(b) {
+    const batch = String((b && b.batchCountry) || '').trim().toUpperCase();
+    return (!batch || batch === '-') ? '__NO_BATCH__' : batch;
+  }
+
   function bbTogglePivotBatch(val) {
     if (val === 'ALL') {
       if (bbPivotExcludedBatches.size === 0 && bbLastPivotBp) {
         bbLastPivotBp.buckets.forEach(b => {
-          const batch = String(b.batchCountry || '').trim().toUpperCase();
-          if (batch && batch !== '-') bbPivotExcludedBatches.add(batch);
+          bbPivotExcludedBatches.add(bbPivotBatchKey(b));
         });
       } else {
         bbPivotExcludedBatches.clear();
@@ -2163,16 +2167,19 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
     // 1) BAT batch multi-filter bar: <flag><suffix> (e.g. [JP flag]14), clean without counts
     const batchCountryMap = new Map();
+    let hasNoBatch = false;
     allList.forEach(b => {
-      const batch = String(b.batchCountry || '').trim().toUpperCase();
-      const country = String(b.country || '').trim().toUpperCase();
-      if (batch && batch !== '-') {
-        if (!batchCountryMap.has(batch)) batchCountryMap.set(batch, country || batch.substring(0, 3));
+      const bKey = bbPivotBatchKey(b);
+      if (bKey === '__NO_BATCH__') {
+        hasNoBatch = true;
+      } else {
+        const country = String(b.country || '').trim().toUpperCase();
+        if (!batchCountryMap.has(bKey)) batchCountryMap.set(bKey, country || bKey.substring(0, 3));
       }
     });
     const filterGroup = document.getElementById('orderStatusFilterGroup');
     if (filterGroup) {
-      if (batchCountryMap.size > 0) {
+      if (batchCountryMap.size > 0 || hasNoBatch) {
         filterGroup.style.display = 'flex';
         filterGroup.style.flexDirection = 'column';
         filterGroup.style.gap = '4px';
@@ -2194,6 +2201,14 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
             : (flagHtml && /^[A-Z]{3}\d+/.test(batchCode) ? batchCode.slice(3) : batchCode);
           fHtml += `<button class="filter-btn-compact ${isActive}" data-type="batch" data-val="${batchCode}" onclick="bbTogglePivotBatch('${batchCode}')" style="${style}" title="${batchCode}">${flagHtml}${suffix}</button>`;
         });
+        if (hasNoBatch) {
+          const isOn = !bbPivotExcludedBatches.has('__NO_BATCH__');
+          const isActive = isOn ? 'active' : '';
+          const style = isOn
+            ? 'color:var(--status-yellow); border-color:var(--status-yellow);'
+            : 'color:var(--text-muted); border-color:var(--border-light); opacity:0.55;';
+          fHtml += `<button class="filter-btn-compact ${isActive}" data-type="batch" data-val="__NO_BATCH__" onclick="bbTogglePivotBatch('__NO_BATCH__')" style="${style}" title="無 BATCH">無BAT</button>`;
+        }
         fHtml += `</div>`;
         filterGroup.innerHTML = fHtml;
       } else {
@@ -2217,7 +2232,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
     // 3) Filtered rows & yellow TOTAL row (.gao-total-row) sum ONLY filtered BATCHes
     const list = bbPivotExcludedBatches.size > 0
-      ? allList.filter(b => !bbPivotExcludedBatches.has(String(b.batchCountry || '').trim().toUpperCase()))
+      ? allList.filter(b => !bbPivotExcludedBatches.has(bbPivotBatchKey(b)))
       : allList;
 
     const tot = { n: 0 };
