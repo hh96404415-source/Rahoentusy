@@ -805,6 +805,32 @@
     </div>
   </div>
 
+  <!-- Completed Log (KPI) View -->
+  <div id="completedLogView" class="view-section" style="display: none;">
+    <div id="completedLogMsgArea" class="message"></div>
+    <div class="summary-box-compact" id="completedLogSummaryBox" style="display: none; flex-wrap: wrap; gap: 6px;">
+      <div class="summary-item-compact">票:<span id="totClogOrders">0</span></div>
+      <div class="summary-item-compact">筆:<span id="totClogRows">0</span></div>
+      <div class="summary-item-compact">PCS:<span id="totClogPcs" style="color:var(--accent-blue);">0</span></div>
+      <div class="summary-item-compact">MH:<span id="totClogMh" style="color:var(--status-yellow);">0.00</span></div>
+      <div class="summary-item-compact">PCS/H:<span id="totClogRate" style="color:var(--status-green);">0</span></div>
+      <div style="margin-left: auto; display:flex; align-items:center; gap:4px;">
+        <span id="lastCompletedLogRefreshedTime" style="font-size: 10px; color: var(--text-muted); font-family:'Roboto Mono';">--:--</span>
+        <button class="icon-btn" style="min-width: 24px; height:24px;" onclick="forceRefreshData()"><i class="ph ph-arrows-clockwise" style="font-size:12px;"></i></button>
+      </div>
+    </div>
+    <div id="completedLogFilterGroup" style="display: none; flex-direction: column; gap: 4px; margin-bottom: 6px;">
+      <div id="clogDateFilterRow" class="filter-group-compact" style="flex-wrap: wrap;"></div>
+      <div id="clogCatFilterRow" class="filter-group-compact" style="flex-wrap: wrap;"></div>
+      <div id="clogUserFilterRow" class="filter-group-compact" style="flex-wrap: wrap;"></div>
+      <div style="display:flex; align-items:center; gap:4px;">
+        <input type="text" id="clogSearchInput" placeholder="搜尋 SO / PPAHK..." oninput="onClogSearchInput()" style="flex:1; height:26px; padding:2px 8px; font-size:12px !important; border-radius:4px; margin:0; background:var(--bg-deep); color:var(--text-main); border:1px solid var(--border-light); font-family:'Roboto Mono', monospace; outline:none;">
+        <button type="button" class="icon-btn" style="min-width:26px; height:26px;" onclick="clearClogSearch()" title="清除搜尋"><i class="ph ph-x" style="font-size:12px;"></i></button>
+      </div>
+    </div>
+    <div class="compact-table-wrapper"><div id="completedLogTableContainer"></div></div>
+  </div>
+
 </div>
 
 <script>
@@ -813,7 +839,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261219t1"
+    APP_VERSION: "20261222t1"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -828,6 +854,7 @@
     orderStatus: ['report_query', '_stamps'],
     gao: ['gao', '_stamps'],
     rec: ['rec', 'uph_full', '_stamps'],
+    completedLog: ['completed_log', '_stamps'],
     map: ['inventory', 'restock', '_stamps'],
     lp: ['loadplan', 'gao', 'gadi', 'gareceived', 'rec', '_stamps'],
     uph: ['uph_full', '_stamps'],
@@ -835,7 +862,7 @@
     st: ['inventory', '_stamps'],
     ar: ['inventory', '_stamps']
   };
-  const SYNCED_AT_NODES = { rec: 1, gao: 1, uph_full: 1 };
+  const SYNCED_AT_NODES = { rec: 1, gao: 1, uph_full: 1, completed_log: 1 };
 
   window.bayLookup = new Map();
   window.getBayFor = function(grp, col) {
@@ -1020,7 +1047,7 @@
         const inputPin = String(pin).trim(); const user = authList.find(u => u.pin === inputPin);
         if (!user) return { success: false, error: 'Invalid PIN Code.' };
         
-        const tabMapping = { "查詢": "search", "補貨": "list", "訂單": "orderStatus", "DI": "gao", "REC": "rec", "MAP": "map", "Loadplan": "lp", "LP": "lp", "UPH": "uph", "GOH": "goh", "ST": "st", "AR": "ar" };
+        const tabMapping = { "查詢": "search", "補貨": "list", "訂單": "orderStatus", "DI": "gao", "REC": "rec", "LOG": "completedLog", "Completed_Log": "completedLog", "MAP": "map", "Loadplan": "lp", "LP": "lp", "UPH": "uph", "GOH": "goh", "ST": "st", "AR": "ar" };
         let permissions = [];
         
         authHeaders.forEach(key => {
@@ -1037,6 +1064,9 @@
             }
         }
         
+        if (permissions.includes('rec') && !permissions.includes('completedLog')) {
+            permissions.push('completedLog');
+        }
         if (permissions.length === 0) return { success: false, error: 'No permissions assigned.' };
         return { success: true, name: user.name, permissions: permissions };
       }));
@@ -1237,7 +1267,7 @@
   }
 
   function activateGodMode() {
-    const orderedPerms = ['rec', 'gao', 'lp', 'goh', 'st', 'uph', 'list', 'map', 'orderStatus', 'search', 'ar'];
+    const orderedPerms = ['rec', 'gao', 'completedLog', 'lp', 'goh', 'st', 'uph', 'list', 'map', 'orderStatus', 'search', 'ar'];
     applyPermissions({ success: true, name: "Dev Admin", permissions: orderedPerms });
   }
 
@@ -1268,6 +1298,7 @@
   const TAB_INFO = {
     "search": { label: "查詢", icon: "ph-magnifying-glass" }, "list": { label: "補貨", icon: "ph-recycle" },
     "orderStatus": { label: "訂單", icon: "ph-package" }, "gao": { label: "DI", icon: "ph-truck" }, "rec": { label: "REC", icon: "ph-target" },
+    "completedLog": { label: "LOG", icon: "ph-clipboard-text" },
     "map": { label: "MAP", icon: "ph-map-trifold" }, "lp": { label: "LP", icon: "ph-list-numbers" }, "uph": { label: "UPH", icon: "ph-trend-up" },
     "goh": { label: "GOH", icon: "ph-t-shirt" }, "st": { label: "ST", icon: "ph-archive-box" }, "ar": { label: "AR", icon: "ph-camera-rotate" }
   };
@@ -1275,7 +1306,7 @@
   // 底部導覽 Dock：常駐 4 個主分頁（順序即顯示順序），其餘進「更多」
   const DOCK_ORDER = ['rec', 'lp', 'orderStatus', 'map'];
   const TAB_GROUPS = [
-    { name: '收貨', keys: ['gao'] },
+    { name: '收貨', keys: ['gao', 'completedLog'] },
     { name: '庫存', keys: ['search', 'list', 'goh', 'st'] },
     { name: '工具', keys: ['uph', 'ar'] }
   ];
@@ -1334,7 +1365,8 @@
     document.getElementById('mainContainer').style.display = 'block';
     document.getElementById('currentUserDisplay').textContent = "Logged as: " + (authData.name || "Unknown");
 
-    const perms = authData.permissions || [];
+    const perms = (authData.permissions || []).slice();
+    if (perms.indexOf('rec') >= 0 && perms.indexOf('completedLog') < 0) perms.push('completedLog');
     buildTabDock(perms);
     buildMoreSheet(perms);
 
@@ -1435,6 +1467,7 @@ const BB_TIME_MAP = {
   'lastOrderStatusRefreshedTime': 'orderStatus',
   'lastGaoRefreshedTime': 'gao',
   'lastRecRefreshedTime': 'rec',
+  'lastCompletedLogRefreshedTime': 'completed_log',
   'lastLpRefreshedTime': 'loadplan',
   'lastUphRefreshedTime': 'uph'
 };
@@ -1471,6 +1504,7 @@ function bbNodeStamp(key) {
   switch (key) {
     case 'rec': return bbParseStamp(d.rec && d.rec.syncedAt);
     case 'gao': return bbParseStamp(d.gao && d.gao.syncedAt);
+    case 'completed_log': return bbParseStamp(d.completed_log && d.completed_log.syncedAt);
     case 'uph': return bbParseStamp((d.uph_full && d.uph_full.syncedAt) || (d.uph && d.uph.syncedAt));
     case 'loadplan': return bbParseStamp(st.loadplan || st.LP);
     case 'inventory': return bbParseStamp(st.inventory || st.Inventory);
@@ -1485,7 +1519,7 @@ function bbGlobalStamp() {
   const list = [];
   const st = d._stamps || {};
   Object.keys(st).forEach(k => list.push(bbParseStamp(st[k])));
-  ['rec', 'gao', 'uph_full', 'uph'].forEach(k => {
+  ['rec', 'gao', 'completed_log', 'uph_full', 'uph'].forEach(k => {
     if (d[k] && d[k].syncedAt) list.push(bbParseStamp(d[k].syncedAt));
   });
   const ts = list.filter(x => x && !isNaN(x.getTime())).map(x => x.getTime());
@@ -1631,6 +1665,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     else if (tab === 'orderStatus') loadOrderStatusList();
     else if (tab === 'gao') loadGaoDataList();
     else if (tab === 'rec') loadRecDataList();
+    else if (tab === 'completedLog') loadCompletedLogData();
     else if (tab === 'map') loadMapData();
     else if (tab === 'lp') loadLoadplanData(); 
     else if (tab === 'uph') loadUphData();     
@@ -1652,6 +1687,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     else if (currentTab === 'orderStatus') loadOrderStatusList();
     else if (currentTab === 'gao') loadGaoDataList();
     else if (currentTab === 'rec') loadRecDataList();
+    else if (currentTab === 'completedLog') loadCompletedLogData();
     else if (currentTab === 'map') loadMapData();
     else if (currentTab === 'lp') loadLoadplanData(); 
     else if (currentTab === 'uph') loadUphData();     
@@ -4826,6 +4862,315 @@ function loadMapData() {
       document.getElementById('arAppContainer').style.display = 'none';
   }
 
+
+  /* ===== Completed Log (KPI) 分頁 ===== */
+  let clogRawRows = [];
+  let clogAllDates = [];
+  let clogAllCats = [];
+  let clogAllUsers = [];
+  const clogState = {
+    excludedDates: new Set(),
+    excludedCats: new Set(),
+    excludedUsers: new Set(),
+    search: '',
+    sortCol: 'completedKey',
+    sortDir: -1
+  };
+  let clogSearchTimer = null;
+
+  function clogEscHtml(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function clogParseNum(v) {
+    if (v === null || v === undefined || v === '') return 0;
+    const n = parseFloat(String(v).replace(/,/g, ''));
+    return isNaN(n) ? 0 : n;
+  }
+
+  function clogParseDdMmHm(str) {
+    const s = String(str || '').trim();
+    const m = s.match(/^(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (!m) return 0;
+    const dd = parseInt(m[1], 10) || 0;
+    const mm = parseInt(m[2], 10) || 0;
+    const hh = parseInt(m[3], 10) || 0;
+    const mi = parseInt(m[4], 10) || 0;
+    return mm * 1000000 + dd * 10000 + hh * 100 + mi;
+  }
+
+  function clogCatColor(cat) {
+    const c = String(cat || '').toUpperCase();
+    if (c === 'GOH') return '#d946ef';
+    if (c === 'FTW') return '#ff8c00';
+    if (c === 'ACC') return '#ff003c';
+    if (c === 'BDW') return '#86efac';
+    if (c === 'FLAT') return '#38bdf8';
+    return 'var(--text-main)';
+  }
+
+  async function loadCompletedLogData() {
+    const msgId = 'completedLogMsgArea';
+    let loadTimer = startLoadingMsg(msgId, 'LOADING LOG');
+    try {
+      await fetchNodes(['completed_log', '_stamps']);
+      stopLoadingMsg(msgId, loadTimer);
+      const node = cachedData.completed_log;
+      const list = (node && Array.isArray(node.data)) ? node.data : [];
+
+      clogRawRows = list.map((r, idx) => {
+        const completedAt = String(r['Completed_At'] || '').trim();
+        const dateKey = completedAt.length >= 5 ? completedAt.substring(0, 5) : (completedAt || '未知');
+        const soFull = String(r['SO'] || '').trim();
+        const soShort = soFull.replace(/^GAO-/i, '');
+        const ppahkFull = String(r['PPAHK'] || '').trim();
+        const ppahkShort = ppahkFull.replace(/^PPAHK3\//i, '');
+        const cat = String(r['Category'] || '').trim().toUpperCase() || '-';
+        const userId = String(r['USER_ID'] || '').trim().toUpperCase() || '-';
+        const pc = clogParseNum(r['P/C'] !== undefined ? r['P/C'] : r['P__sls__C']);
+        const pcs = clogParseNum(r['User_PCS']);
+        const mh = clogParseNum(r['User_MH']);
+        const rate = clogParseNum(r['User_PCS/H'] !== undefined ? r['User_PCS/H'] : r['User_PCS__sls__H']);
+        const scans = clogParseNum(r['Scans']);
+        const sess = clogParseNum(r['Sessions']);
+        const firstScan = String(r['First_Scan'] || '').trim();
+        const lastScan = String(r['Last_Scan'] || '').trim();
+        return {
+          idx,
+          completedAt,
+          completedKey: clogParseDdMmHm(completedAt),
+          dateKey,
+          dateSort: clogParseDdMmHm(dateKey),
+          soFull,
+          soShort,
+          ppahkFull,
+          ppahkShort,
+          cat,
+          pc,
+          pcRaw: String(r['P/C'] !== undefined ? r['P/C'] : (r['P__sls__C'] || '')).trim(),
+          userId,
+          pcs,
+          mh,
+          rate,
+          scans,
+          sess,
+          firstScan,
+          lastScan,
+          searchHay: (soFull + ' ' + ppahkFull + ' ' + userId + ' ' + cat).toLowerCase()
+        };
+      });
+
+      const dateMap = new Map();
+      const catSet = new Set();
+      const userSet = new Set();
+      clogRawRows.forEach(r => {
+        if (!dateMap.has(r.dateKey)) dateMap.set(r.dateKey, r.dateSort);
+        catSet.add(r.cat);
+        userSet.add(r.userId);
+      });
+
+      clogAllDates = Array.from(dateMap.keys()).sort((a, b) => (dateMap.get(b) || 0) - (dateMap.get(a) || 0));
+      const catOrder = ['FLAT', 'ACC', 'FTW', 'BDW', 'GOH'];
+      clogAllCats = Array.from(catSet).sort((a, b) => {
+        const ia = catOrder.indexOf(a), ib = catOrder.indexOf(b);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.localeCompare(b);
+      });
+      clogAllUsers = Array.from(userSet).sort((a, b) => a.localeCompare(b));
+
+      // 清理已不存在的排除項
+      clogState.excludedDates.forEach(v => { if (clogAllDates.indexOf(v) < 0) clogState.excludedDates.delete(v); });
+      clogState.excludedCats.forEach(v => { if (clogAllCats.indexOf(v) < 0) clogState.excludedCats.delete(v); });
+      clogState.excludedUsers.forEach(v => { if (clogAllUsers.indexOf(v) < 0) clogState.excludedUsers.delete(v); });
+
+      document.getElementById('completedLogSummaryBox').style.display = 'flex';
+      document.getElementById('completedLogFilterGroup').style.display = 'flex';
+      applyNodeTime('lastCompletedLogRefreshedTime', 'completed_log');
+
+      renderClogFilters();
+      renderClogTable();
+    } catch (e) {
+      stopLoadingMsg(msgId, loadTimer);
+      const msgEl = document.getElementById(msgId);
+      if (msgEl) msgEl.textContent = 'LOG 載入失敗：' + (e && e.message ? e.message : e);
+    }
+  }
+
+  function renderClogFilterRow(containerId, label, items, excludedSet, type, colorFn) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const allActive = excludedSet.size === 0;
+    let html = `<span style="font-size:10px; color:var(--text-muted); font-family:'Roboto Mono'; min-width:34px; display:inline-flex; align-items:center;">${label}</span>`;
+    html += `<button type="button" class="filter-btn-compact ${allActive ? 'active' : ''}" onclick="toggleClogFilter('${type}','ALL')">ALL</button>`;
+    items.forEach(v => {
+      const isAct = !excludedSet.has(v);
+      const sty = colorFn ? ` style="color:${colorFn(v)};"` : '';
+      const safeVal = clogEscHtml(v).replace(/'/g, '&#39;');
+      html += `<button type="button" class="filter-btn-compact ${isAct ? 'active' : ''}"${sty} onclick="toggleClogFilter('${type}','${safeVal}')">${clogEscHtml(v)}</button>`;
+    });
+    el.innerHTML = html;
+  }
+
+  function renderClogFilters() {
+    renderClogFilterRow('clogDateFilterRow', 'DATE', clogAllDates, clogState.excludedDates, 'date', null);
+    renderClogFilterRow('clogCatFilterRow', 'CAT', clogAllCats, clogState.excludedCats, 'cat', clogCatColor);
+    renderClogFilterRow('clogUserFilterRow', 'USER', clogAllUsers, clogState.excludedUsers, 'user', null);
+  }
+
+  function toggleClogFilter(type, val) {
+    let allArr, exSet;
+    if (type === 'date') { allArr = clogAllDates; exSet = clogState.excludedDates; }
+    else if (type === 'cat') { allArr = clogAllCats; exSet = clogState.excludedCats; }
+    else if (type === 'user') { allArr = clogAllUsers; exSet = clogState.excludedUsers; }
+    else return;
+
+    if (val === 'ALL') {
+      if (exSet.size === 0) {
+        allArr.forEach(v => exSet.add(v));
+      } else {
+        exSet.clear();
+      }
+    } else {
+      if (exSet.has(val)) exSet.delete(val);
+      else exSet.add(val);
+    }
+    renderClogFilters();
+    renderClogTable();
+  }
+
+  function onClogSearchInput() {
+    if (clogSearchTimer) clearTimeout(clogSearchTimer);
+    clogSearchTimer = setTimeout(() => {
+      const inp = document.getElementById('clogSearchInput');
+      clogState.search = inp ? inp.value.trim().toLowerCase() : '';
+      renderClogTable();
+    }, 120);
+  }
+
+  function clearClogSearch() {
+    const inp = document.getElementById('clogSearchInput');
+    if (inp) inp.value = '';
+    clogState.search = '';
+    renderClogTable();
+  }
+
+  function sortClogBy(col) {
+    if (clogState.sortCol === col) {
+      clogState.sortDir = -clogState.sortDir;
+    } else {
+      clogState.sortCol = col;
+      clogState.sortDir = (col === 'soShort' || col === 'cat' || col === 'userId' || col === 'ppahkShort') ? 1 : -1;
+    }
+    renderClogTable();
+  }
+
+  function renderClogTable() {
+    const container = document.getElementById('completedLogTableContainer');
+    if (!container) return;
+
+    const q = clogState.search;
+    const filtered = clogRawRows.filter(r => {
+      if (clogState.excludedDates.has(r.dateKey)) return false;
+      if (clogState.excludedCats.has(r.cat)) return false;
+      if (clogState.excludedUsers.has(r.userId)) return false;
+      if (q && r.searchHay.indexOf(q) < 0) return false;
+      return true;
+    });
+
+    const col = clogState.sortCol;
+    const dir = clogState.sortDir;
+    filtered.sort((a, b) => {
+      const va = a[col], vb = b[col];
+      let cmp = 0;
+      if (typeof va === 'number' && typeof vb === 'number') cmp = va - vb;
+      else cmp = String(va || '').localeCompare(String(vb || ''));
+      if (cmp !== 0) return cmp * dir;
+      if (a.completedKey !== b.completedKey) return b.completedKey - a.completedKey;
+      if (a.ppahkFull !== b.ppahkFull) return a.ppahkFull.localeCompare(b.ppahkFull);
+      return b.pcs - a.pcs;
+    });
+
+    const orderSet = new Set();
+    let sumPcs = 0, sumMh = 0, sumScans = 0, sumSess = 0;
+    filtered.forEach(r => {
+      if (r.ppahkFull) orderSet.add(r.ppahkFull);
+      sumPcs += r.pcs;
+      sumMh += r.mh;
+      sumScans += r.scans;
+      sumSess += r.sess;
+    });
+    const avgRate = sumMh > 0 ? Math.round(sumPcs / sumMh) : 0;
+
+    document.getElementById('totClogOrders').textContent = orderSet.size;
+    document.getElementById('totClogRows').textContent = filtered.length;
+    document.getElementById('totClogPcs').textContent = Math.round(sumPcs);
+    document.getElementById('totClogMh').textContent = sumMh.toFixed(2);
+    document.getElementById('totClogRate').textContent = avgRate;
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div style="padding:20px; text-align:center; color:var(--text-muted); font-size:12px;">無符合篩選條件的完工紀錄</div>`;
+      return;
+    }
+
+    const th = (key, label) => {
+      const arrow = clogState.sortCol === key ? (clogState.sortDir > 0 ? ' ▲' : ' ▼') : '';
+      return `<th style="cursor:pointer; user-select:none; white-space:nowrap;" onclick="sortClogBy('${key}')">${label}${arrow}</th>`;
+    };
+
+    let html = `<table class="compact-table"><thead><tr>` +
+      th('completedKey', 'DATE') +
+      th('soShort', 'SO') +
+      th('cat', 'CAT') +
+      th('pc', 'P/C') +
+      th('userId', 'USER') +
+      th('pcs', 'PCS') +
+      th('mh', 'MH') +
+      th('rate', 'PCS/H') +
+      th('scans', 'SCANS') +
+      th('sess', 'SESS') +
+      `<th style="white-space:nowrap;">FIRST</th>` +
+      `<th style="white-space:nowrap;">LAST</th>` +
+      th('ppahkShort', 'PPAHK') +
+      `</tr></thead><tbody>`;
+
+    html += `<tr style="background:rgba(148,163,184,0.16); font-weight:700; color:var(--status-yellow); font-family:'Roboto Mono', monospace;">` +
+      `<td style="white-space:nowrap;">TOTAL</td>` +
+      `<td>${orderSet.size} 票</td>` +
+      `<td></td><td></td>` +
+      `<td>${filtered.length} 筆</td>` +
+      `<td>${Math.round(sumPcs)}</td>` +
+      `<td>${sumMh.toFixed(2)}</td>` +
+      `<td style="color:var(--status-green);">${avgRate}</td>` +
+      `<td>${Math.round(sumScans)}</td>` +
+      `<td>${Math.round(sumSess)}</td>` +
+      `<td></td><td></td><td></td></tr>`;
+
+    filtered.forEach(r => {
+      const catSty = `color:${clogCatColor(r.cat)}; font-weight:700;`;
+      const rateColor = r.rate >= 500 ? 'var(--status-green)' : (r.rate >= 250 ? 'var(--status-yellow)' : 'var(--text-muted)');
+      html += `<tr>` +
+        `<td style="white-space:nowrap; font-family:'Roboto Mono'; color:var(--text-muted);">${clogEscHtml(r.completedAt)}</td>` +
+        `<td style="white-space:nowrap; font-family:'Roboto Mono'; font-weight:600;" title="${clogEscHtml(r.soFull)}">${clogEscHtml(r.soShort)}</td>` +
+        `<td style="white-space:nowrap; ${catSty}">${clogEscHtml(r.cat)}</td>` +
+        `<td style="font-family:'Roboto Mono';">${clogEscHtml(r.pcRaw)}</td>` +
+        `<td style="white-space:nowrap; font-family:'Roboto Mono'; color:var(--accent-cyan); font-weight:600;">${clogEscHtml(r.userId)}</td>` +
+        `<td style="font-family:'Roboto Mono'; font-weight:600;">${Math.round(r.pcs)}</td>` +
+        `<td style="font-family:'Roboto Mono';">${r.mh.toFixed(2)}</td>` +
+        `<td style="font-family:'Roboto Mono'; font-weight:700; color:${rateColor};">${Math.round(r.rate)}</td>` +
+        `<td style="font-family:'Roboto Mono'; color:var(--text-muted);">${Math.round(r.scans)}</td>` +
+        `<td style="font-family:'Roboto Mono'; color:var(--text-muted);">${Math.round(r.sess)}</td>` +
+        `<td style="white-space:nowrap; font-family:'Roboto Mono'; color:var(--text-muted);">${clogEscHtml(r.firstScan)}</td>` +
+        `<td style="white-space:nowrap; font-family:'Roboto Mono'; color:var(--text-muted);">${clogEscHtml(r.lastScan)}</td>` +
+        `<td style="white-space:nowrap; font-family:'Roboto Mono'; color:var(--text-muted);" title="${clogEscHtml(r.ppahkFull)}">${clogEscHtml(r.ppahkShort)}</td>` +
+        `</tr>`;
+    });
+
+    html += `</tbody></table>`;
+    container.innerHTML = html;
+  }
 
 setInterval(function () { try { bbRefreshAllTimes(); } catch (e) {} }, 60000);
 setTimeout(function () { try { bbRefreshAllTimes(); } catch (e) {} }, 1500);
