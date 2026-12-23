@@ -390,7 +390,6 @@
 
 <div id="pinLoginOverlay" class="glass-overlay">
   <div class="glass-box" style="border-color: rgba(56,189,248,0.3); box-shadow: 0 0 30px rgba(56,189,248,0.1); max-width: 340px;">
-    <div id="devGodModeBtn" style="position: absolute; bottom: 0; left: 0; width: 100px; height: 100px; cursor: pointer; z-index: 10; touch-action: manipulation;" onclick="handleGodModeClick()"></div>
     <div class="pin-title"><i class="ph ph-lock-key"></i> SYSTEM LOCKED</div>
     <div class="pin-subtitle">Awaiting Authorization_</div>
     <input type="password" id="pinInput" class="pin-input" placeholder="••••" onkeydown="if(event.key === 'Enter') attemptLogin()">
@@ -502,7 +501,7 @@
   
   <div class="sys-header">
     <div class="sys-title" onclick="showSystemQrCode()"><i class="ph-fill ph-hexagon"></i> Rahoentusy</div>
-    <div class="sys-user" id="currentUserDisplay">Logged as: -</div>
+    <div class="sys-user" id="currentUserDisplay" onclick="logoutUser()" style="cursor:pointer;" title="點擊登出 / 切換帳號">Logged as: -</div>
   </div>
   
   <div class="tab-bar" id="mainTabBar"></div>
@@ -839,7 +838,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261223t3"
+    APP_VERSION: "20261223t4"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -1318,34 +1317,54 @@
     if (el) { el.innerHTML = ""; el.style.color = "var(--status-red)"; }
   }
 
-  let godModeClickCount = 0;
-  let godModeTimer = null;
-  function handleGodModeClick() {
-    godModeClickCount++;
-    if (godModeTimer) clearTimeout(godModeTimer);
-    
-    if (godModeClickCount >= 2) {
-      godModeClickCount = 0;
-      activateGodMode();
-    } else {
-      godModeTimer = setTimeout(() => {
-        godModeClickCount = 0;
-      }, 500);
-    }
+  const AUTH_STORAGE_KEY = 'wms_auth_v1';
+  const AUTH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  function saveAuthCache(res) {
+    try {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ auth: res, expiresAt: Date.now() + AUTH_TTL_MS }));
+    } catch (e) {}
+    try { sessionStorage.setItem('wms_auth', JSON.stringify(res)); } catch (e) {}
   }
 
-  function activateGodMode() {
-    const orderedPerms = ['rec', 'gao', 'completedLog', 'lp', 'goh', 'st', 'uph', 'list', 'map', 'orderStatus', 'search', 'ar'];
-    applyPermissions({ success: true, name: "Dev Admin", permissions: orderedPerms });
+  function loadAuthCache() {
+    try {
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.auth && (!parsed.expiresAt || parsed.expiresAt > Date.now())) {
+          return parsed.auth;
+        }
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    } catch (e) {}
+    try {
+      const legacy = sessionStorage.getItem('wms_auth');
+      if (legacy) {
+        const authData = JSON.parse(legacy);
+        if (authData && authData.permissions) {
+          saveAuthCache(authData);
+          return authData;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function logoutUser() {
+    if (!confirm('要登出並切換帳號嗎？')) return;
+    try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch (e) {}
+    try { sessionStorage.removeItem('wms_auth'); } catch (e) {}
+    location.reload();
   }
 
   window.onload = function() {
-    const cachedAuth = sessionStorage.getItem('wms_auth');
-    if (cachedAuth) {
-      try { const authData = JSON.parse(cachedAuth); applyPermissions(authData); } 
-      catch (e) { document.getElementById('pinLoginOverlay').style.display = 'flex'; }
+    const authData = loadAuthCache();
+    if (authData) {
+      applyPermissions(authData);
     } else {
-      document.getElementById('pinLoginOverlay').style.display = 'flex'; document.getElementById('pinInput').focus();
+      document.getElementById('pinLoginOverlay').style.display = 'flex';
+      document.getElementById('pinInput').focus();
     }
   };
 
@@ -1356,7 +1375,7 @@
 
     window.google.script.run
       .withSuccessHandler(function(res) {
-        if (res.success) { sessionStorage.setItem('wms_auth', JSON.stringify(res)); applyPermissions(res); } 
+        if (res.success) { saveAuthCache(res); applyPermissions(res); } 
         else { btn.disabled = false; btn.innerHTML = 'ACCESS GRANTED'; msg.textContent = res.error || "LOGIN FAILED"; }
       })
       .withFailureHandler(function(err) { btn.disabled = false; btn.innerHTML = 'ACCESS GRANTED'; msg.textContent = "NETWORK ERROR"; })
