@@ -839,7 +839,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261222t1"
+    APP_VERSION: "20261223t1"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -2425,15 +2425,37 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       });
     }
     const dynPrefixes = Object.keys(pfxCounts).sort((a, b) => pfxCounts[b] - pfxCounts[a]);
-    const prefixes = dynPrefixes.length ? dynPrefixes : ['SS27'];
+    const allPrefixes = dynPrefixes.length ? dynPrefixes : ['SS27'];
     const raw = String(text).split(/[\s,;/()_]+/).map(s => s.trim().replace(/'/g, '')).filter(s => s.length);
+    // 偵測同一格內已明確寫出的季別前綴（例：SS270501AB 462AB 493 → 鎖定 SS27，避免誤吸 FW260493）
+    const explicitPfx = [];
+    for (let i = 0; i < raw.length; i++) {
+      const pm = raw[i].toUpperCase().match(/^(SS|FW)\d{2}/);
+      if (pm && explicitPfx.indexOf(pm[0]) < 0) explicitPfx.push(pm[0]);
+    }
+    const orderedPrefixes = explicitPfx.length
+      ? explicitPfx.concat(allPrefixes.filter(p => explicitPfx.indexOf(p) < 0))
+      : allPrefixes;
+
     for (let i = 0; i < raw.length; i++) {
       const t = raw[i];
       if (BB_SKIP_WORDS[t.toUpperCase()]) continue;
       const nxt = (i + 1 < raw.length ? raw[i + 1] : '').toLowerCase();
       if (/^\d{2,5}(pcs|ctns?|cbm)$/i.test(t)) continue;
       if (/^\d{2,5}$/.test(t) && BB_UNITS[nxt]) continue;
-      bbExpandCode(t, prefixes).forEach(c => { if (known.has(c)) out.add(c); });
+      const hasExplicit = /^(SS|FW)\d{2}/i.test(t);
+      if (hasExplicit) {
+        bbExpandCode(t, orderedPrefixes).forEach(c => { if (known.has(c)) out.add(c); });
+      } else {
+        // 無前綴短碼：依優先季別逐一嘗試，命中第一個有資料的季別即止，不跨季重複吸收
+        for (let p = 0; p < orderedPrefixes.length; p++) {
+          let matched = false;
+          bbExpandCode(t, [orderedPrefixes[p]]).forEach(c => {
+            if (known.has(c)) { out.add(c); matched = true; }
+          });
+          if (matched) break;
+        }
+      }
     }
     return out;
   }
@@ -2609,19 +2631,20 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
     const fillOnly = !!idx.__gao;           // gao 備援：只補空白，不覆寫表上原有數字
     const known = new Set(idx.keys());
     const H = res.headers || [];
-    let iSo = -1, iDin = -1, iPcs = -1, iCtns = -1;
+    let iSo = -1, iDin = -1, iPcs = -1, iCtns = -1, iCbm = -1;
     H.forEach((h, i) => {
       const u = bbNormHead(h);
       if (u === 'SO' || u === 'S/O') iSo = i;
       if (u === 'DETAILSIN') iDin = i;
       if (u === 'PCS') iPcs = i;
       if (u === 'CTNS') iCtns = i;
+      if (u === 'CBM') iCbm = i;
     });
     if (iPcs < 0 || iCtns < 0) return;
 
     const vis = [];
     H.forEach((h, i) => { const u = bbNormHead(h); if (u !== 'SO' && u !== 'S/O') vis.push(i); });
-    const vPcs = vis.indexOf(iPcs), vCtns = vis.indexOf(iCtns), vDin = iDin >= 0 ? vis.indexOf(iDin) : -1;
+    const vPcs = vis.indexOf(iPcs), vCtns = vis.indexOf(iCtns), vCbm = iCbm >= 0 ? vis.indexOf(iCbm) : -1, vDin = iDin >= 0 ? vis.indexOf(iDin) : -1;
     if (vPcs < 0 || vCtns < 0) return;
 
     const trs = document.querySelectorAll('#lpTableContainer table tbody tr');
@@ -2644,21 +2667,23 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       const codes = new Set();
       bbCodesFrom(iSo >= 0 ? row[H[iSo]] : '', known).forEach(x => codes.add(x));
       bbCodesFrom(iDin >= 0 ? row[H[iDin]] : '', known).forEach(x => codes.add(x));
-      let pcs = 0, ctns = 0, nGoh = 0;
+      let pcs = 0, ctns = 0, cbm = 0, nGoh = 0;
       const soItems = [];
       codes.forEach(code => {
         const e = idx.get(code); if (!e) return;
         const p = Math.round(e.gp || e.rp || 0);
         const c = Math.round((e.gc > 0 ? e.gc : e.rc) || 0);
+        const b = Number(e.gb || e.rb || 0);
         const isGoh = (e.goh > 0 && !(e.gc > 0));
         pcs += p;
         ctns += c;
+        cbm += b;
         if (isGoh) nGoh++;
         soItems.push({
           so: code,
           pcs: p,
           ctns: c,
-          cbm: Number(e.gb || e.rb || 0),
+          cbm: b,
           isGoh: isGoh,
           pc: c > 0 ? Math.round(p / c) : '',
           cat: e.cat || (isGoh ? 'GOH' : ''),
@@ -2666,7 +2691,7 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
         });
       });
       const tr = trs[ri];
-      const pcsCell = tr.children[vPcs], ctnsCell = tr.children[vCtns];
+      const pcsCell = tr.children[vPcs], ctnsCell = tr.children[vCtns], cbmCell = (vCbm >= 0 ? tr.children[vCbm] : null);
       if (!pcsCell || !ctnsCell) return;
 
       if (vDin >= 0 && soItems.length > 0 && tr.children[vDin]) {
@@ -2683,35 +2708,53 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
 
       const oldPcs = parseFloat(String(row[H[iPcs]] == null ? '' : row[H[iPcs]]).replace(/,/g, ''));
       const oldCtns = parseFloat(String(row[H[iCtns]] == null ? '' : row[H[iCtns]]).replace(/,/g, ''));
-      const partial = !!(fillOnly && ctns > 0 && oldCtns > 0 && ctns < oldCtns * 0.9);
+      const oldCbm = iCbm >= 0 ? parseFloat(String(row[H[iCbm]] == null ? '' : row[H[iCbm]]).replace(/,/g, '')) : NaN;
+      const partial = !!(ctns > 0 && oldCtns > 0 && ctns < oldCtns * 0.9);
 
       let finalPcs = isNaN(oldPcs) ? 0 : oldPcs;
       let finalCtns = isNaN(oldCtns) ? 0 : oldCtns;
+      let finalCbm = isNaN(oldCbm) ? 0 : oldCbm;
 
-      if (codes.size > 0 && pcs > 0 && (!fillOnly || !(oldPcs > 0))) {
+      // 最高優先原則：PCS / CTNS / CBM 先以 DI + RECEIVED 為標準答案，查無才 fallback 用 Loading Plan 原值
+      if (codes.size > 0 && pcs > 0 && (!partial || !(oldPcs > pcs))) {
         const isFill = !(oldPcs > 0), isCorr = !isFill && Math.round(oldPcs) !== Math.round(pcs);
         finalPcs = Math.round(pcs);
         pcsCell.innerHTML = String(finalPcs);
         pcsCell.style.cssText = `font-size:14px;font-weight:800;color:${(partial || isCorr) ? '#fbbf24' : (isFill ? '#22d3ee' : '#fde047')};`;
         pcsCell.title = partial
-          ? `SO 未全部在 GAO DI（${Math.round(ctns)}／${Math.round(oldCtns)} 箱），PCS 偏低`
-          : (isFill ? '客戶數據算出（原空白）'
-            : (isCorr ? `原值 ${Math.round(oldPcs)} → 現值 ${Math.round(pcs)}（${codes.size} 個 SO）`
-                      : `與客戶數據一致（${codes.size} 個 SO）`));
+          ? `SO 未全部在 DI/RECEIVED（${Math.round(ctns)}／${Math.round(oldCtns)} 箱），PCS 偏低`
+          : (isFill ? 'DI/RECEIVED 算出（原空白）'
+            : (isCorr ? `LP 原值 ${Math.round(oldPcs)} → DI/RECEIVED ${Math.round(pcs)}（${codes.size} 個 SO）`
+                      : `與 DI/RECEIVED 一致（${codes.size} 個 SO）`));
       }
-      if (ctns > 0 && (!fillOnly || !(oldCtns > 0))) {
+      if (ctns > 0 && (!partial || !(oldCtns > ctns))) {
         const isFill = !(oldCtns > 0), isCorr = !isFill && Math.round(oldCtns) !== Math.round(ctns);
         finalCtns = Math.round(ctns);
         ctnsCell.innerHTML = String(finalCtns);
         ctnsCell.style.cssText = `font-size:14px;font-weight:800;color:${isFill ? '#22d3ee' : (isCorr ? '#fbbf24' : '')};`;
-        ctnsCell.title = `Σ 客戶 CTNS（${codes.size} 個 SO）`;
+        ctnsCell.title = isCorr
+          ? `LP 原值 ${Math.round(oldCtns)} → DI/RECEIVED ${Math.round(ctns)}（${codes.size} 個 SO）`
+          : `Σ DI/RECEIVED CTNS（${codes.size} 個 SO）`;
       } else if (ctns <= 0 && codes.size > 0 && nGoh === codes.size) {
         finalCtns = 0;
         ctnsCell.innerHTML = 'GOH';
         ctnsCell.style.cssText = 'font-size:13px;font-weight:700;color:#666;font-style:italic;';
         ctnsCell.title = '掛衣（GOH），不裝箱，故無 CTNS';
       }
-      enrichedRows.push({ pcs: finalPcs, ctns: finalCtns });
+      // CBM：純裝箱櫃（無 GOH 缺 CBM 情況）且 DI/RECEIVED 有數值時以 DI/RECEIVED 覆寫；含 GOH 或查無時保留 LP 原值
+      if (cbmCell && codes.size > 0 && cbm > 0 && nGoh === 0 && !partial) {
+        const isFill = !(oldCbm > 0), isCorr = !isFill && Math.round(oldCbm) !== Math.round(cbm);
+        finalCbm = cbm;
+        cbmCell.innerHTML = String(Math.round(cbm));
+        if (isFill || isCorr) {
+          cbmCell.style.color = isFill ? '#22d3ee' : '#fbbf24';
+          cbmCell.style.fontWeight = '800';
+        }
+        cbmCell.title = isCorr
+          ? `LP 原值 ${Math.round(oldCbm)} → DI/RECEIVED ${cbm.toFixed(1)}（${codes.size} 個 SO）`
+          : `Σ DI/RECEIVED CBM（${cbm.toFixed(1)}）`;
+      }
+      enrichedRows.push({ pcs: finalPcs, ctns: finalCtns, cbm: finalCbm });
     });
 
     if (typeof updateLpSummaryBox === 'function') {
@@ -4037,7 +4080,7 @@ function loadMapData() {
       const _lpNum = v => parseFloat(String(v == null ? '' : v).replace(/,/g, '')) || 0;
       const pcs = e ? (Number(e.pcs) || 0) : (pcsKey ? _lpNum(row[pcsKey]) : 0);
       const ctns = e ? (Number(e.ctns) || 0) : (ctnsKey ? _lpNum(row[ctnsKey]) : 0);
-      const cbm = cbmKey ? _lpNum(row[cbmKey]) : 0;
+      const cbm = (e && e.cbm !== undefined) ? (Number(e.cbm) || 0) : (cbmKey ? _lpNum(row[cbmKey]) : 0);
       if (!byDate.has(dk)) byDate.set(dk, { pcs: 0, ctns: 0, cbm: 0 });
       const acc = byDate.get(dk);
       acc.pcs += pcs;
