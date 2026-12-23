@@ -839,7 +839,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261223t2"
+    APP_VERSION: "20261223t3"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -888,12 +888,26 @@
   };
 
   function decodeFirebaseKeys(obj) {
+    if (typeof obj === 'string') {
+      if (obj.indexOf('__') < 0) return obj;
+      return obj
+        .replace(/__dot__/g, ".")
+        .replace(/__dlr__/g, "$")
+        .replace(/__hsh__/g, "#")
+        .replace(/__lsb__/g, "[")
+        .replace(/__rsb__/g, "]")
+        .replace(/__sls__/g, "/");
+    }
     if (Array.isArray(obj)) {
-      return obj.map(item => decodeFirebaseKeys(item));
-    } else if (obj !== null && typeof obj === 'object') {
-      let newObj = {};
-      for (let key in obj) {
-        let decodedKey = key
+      const len = obj.length;
+      const out = new Array(len);
+      for (let i = 0; i < len; i++) out[i] = decodeFirebaseKeys(obj[i]);
+      return out;
+    }
+    if (obj !== null && typeof obj === 'object') {
+      const newObj = {};
+      for (const key in obj) {
+        const decodedKey = key.indexOf('__') < 0 ? key : key
           .replace(/__dot__/g, ".")
           .replace(/__dlr__/g, "$")
           .replace(/__hsh__/g, "#")
@@ -904,17 +918,56 @@
       }
       return newObj;
     }
-    if (typeof obj === 'string') {
-      return obj
-        .replace(/__dot__/g, ".")
-        .replace(/__dlr__/g, "$")
-        .replace(/__hsh__/g, "#")
-        .replace(/__lsb__/g, "[")
-        .replace(/__rsb__/g, "]")
-        .replace(/__sls__/g, "/");
-    }
     return obj;
   }
+
+  /* ===== IndexedDB 持久快取（避免冷開重下 9.5MB inventory） ===== */
+  const IDB_PERSIST_NODES = { inventory: 1, gareceived: 1 };
+  const bbIdbCache = (function() {
+    const DB_NAME = 'rahoentusy_idb_v1';
+    const STORE = 'nodes';
+    let dbPromise = null;
+    function openDb() {
+      if (dbPromise) return dbPromise;
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      dbPromise = new Promise(resolve => {
+        try {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            try { if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE); } catch (e) {}
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+      return dbPromise;
+    }
+    async function get(nodeKey) {
+      try {
+        const db = await openDb();
+        if (!db) return null;
+        return await new Promise(resolve => {
+          const tx = db.transaction(STORE, 'readonly');
+          const req = tx.objectStore(STORE).get(FIREBASE_BASE + '|' + nodeKey);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch (e) { return null; }
+    }
+    async function set(nodeKey, stamp, data) {
+      try {
+        const db = await openDb();
+        if (!db || !stamp) return;
+        await new Promise(resolve => {
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).put({ stamp: String(stamp), data: data, savedAt: Date.now() }, FIREBASE_BASE + '|' + nodeKey);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch (e) {}
+    }
+    return { get, set };
+  })();
 
   function showNetErrorBanner(msg) {
     const el = document.getElementById('netErrBanner');
@@ -1007,6 +1060,16 @@
       if (!nodePromises[key]) {
         nodePromises[key] = (async () => {
           try {
+            // 冷開時先查 IndexedDB 持久快取：若 _stamps 未變，直接 0 流量命中
+            if (!hasVal && IDB_PERSIST_NODES[key] && latestStamp) {
+              const idbRec = await bbIdbCache.get(key);
+              if (idbRec && idbRec.stamp === String(latestStamp) && idbRec.data !== undefined) {
+                cachedData[key] = idbRec.data;
+                nodeStamps[key] = String(latestStamp);
+                hideNetErrorBanner();
+                return idbRec.data;
+              }
+            }
             const url = `${FIREBASE_BASE}/${encodeURIComponent(key)}.json?_ts=${Date.now()}`;
             const response = await fetch(url, { cache: 'no-store' });
             if (!response.ok) throw new Error(`Firebase ${key} fetch failed (HTTP ${response.status})`);
@@ -1014,7 +1077,12 @@
             const decoded = decodeFirebaseKeys(rawData);
             cachedData[key] = decoded;
             const recordedStamp = latestStamp || (decoded && typeof decoded === 'object' && decoded.syncedAt ? String(decoded.syncedAt) : null);
-            if (recordedStamp) nodeStamps[key] = recordedStamp;
+            if (recordedStamp) {
+              nodeStamps[key] = recordedStamp;
+              if (IDB_PERSIST_NODES[key]) {
+                bbIdbCache.set(key, recordedStamp, decoded);
+              }
+            }
             hideNetErrorBanner();
             return decoded;
           } catch (error) {
@@ -5228,6 +5296,14 @@ function loadMapData() {
     html += `</tbody></table>`;
     container.innerHTML = html;
   }
+
+// 鎖屏／切到其他 App 時自動釋放相機，防止手機持續耗電發熱
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden) return;
+  try { if (typeof arHtml5QrCode !== 'undefined' && arHtml5QrCode) stopARCamera(); } catch (e) {}
+  try { if (typeof stHtml5QrCode !== 'undefined' && stHtml5QrCode) stopStLocationScanner(); } catch (e) {}
+  try { if (typeof gohHtml5QrCode !== 'undefined' && gohHtml5QrCode) stopGohScanner(); } catch (e) {}
+});
 
 setInterval(function () { try { bbRefreshAllTimes(); } catch (e) {} }, 60000);
 setTimeout(function () { try { bbRefreshAllTimes(); } catch (e) {} }, 1500);
