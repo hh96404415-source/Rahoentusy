@@ -839,7 +839,7 @@
     GAS_EXEC_URL: "https://script.google.com/macros/s/AKfycbxn95iB72ljeNugSzIT7vpviDp-bwXiA8HnPQ3UXxLFOnxafBc8imVU5oyvhjOSdcaX/exec",
     // 版本號：每次改版改這裡。System Access Portal 的 QR 會帶 ?v=<版本號>，
     // 讓掃碼進來的瀏覽器不會沿用舊的 index.html 快取。
-    APP_VERSION: "20261223t1"
+    APP_VERSION: "20261223t2"
   };
 
   const FIREBASE_BASE = window.EDGE_CONFIG.FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
@@ -2445,7 +2445,21 @@ function fetchAndUpdateSyncTime(targetTitle, elementId) {
       if (/^\d{2,5}$/.test(t) && BB_UNITS[nxt]) continue;
       const hasExplicit = /^(SS|FW)\d{2}/i.test(t);
       if (hasExplicit) {
-        bbExpandCode(t, orderedPrefixes).forEach(c => { if (known.has(c)) out.add(c); });
+        let hit = 0;
+        bbExpandCode(t, orderedPrefixes).forEach(c => { if (known.has(c)) { out.add(c); hit++; } });
+        // 季別手滑打錯兜底（例：SS260546AB 查無資料 → 改試主力季別 SS270546A/B）
+        if (hit === 0) {
+          const stripped = t.replace(/^(SS|FW)\d{2}/i, '');
+          if (stripped) {
+            for (let p = 0; p < allPrefixes.length; p++) {
+              let matched = false;
+              bbExpandCode(stripped, [allPrefixes[p]]).forEach(c => {
+                if (known.has(c)) { out.add(c); matched = true; }
+              });
+              if (matched) break;
+            }
+          }
+        }
       } else {
         // 無前綴短碼：依優先季別逐一嘗試，命中第一個有資料的季別即止，不跨季重複吸收
         for (let p = 0; p < orderedPrefixes.length; p++) {
